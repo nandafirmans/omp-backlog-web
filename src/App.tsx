@@ -10,6 +10,7 @@ import Workspace from './Workspace';
 import useRunAlerts from './useRunAlerts';
 import type { RequestApi } from './Workspace';
 import { isThemeMode, themeModes, themes } from './themes';
+import { coalesce } from './coalesce';
 import type { ThemeMode } from './themes';
 
 interface Session { authenticated: boolean; configured: boolean; csrf: string }
@@ -81,11 +82,15 @@ export default function App() {
     return next;
   }, [api]);
 
-  const refresh = useCallback(async () => {
+  // Every store write sends a change event; coalescing keeps bursts and action refreshes to at most one follow-up fetch.
+  const loadSnapshot = useCallback(async () => {
     const sequence = ++refreshSequence.current;
     const next = await api<Snapshot>('/api/state');
     if (sequence === refreshSequence.current) setSnapshot(next);
   }, [api]);
+  const coalescedRefresh = useRef<(() => Promise<void>) | null>(null);
+  // loadSnapshot is stable because api is, so one coalescer serves the whole session.
+  const refresh = useCallback(() => (coalescedRefresh.current ??= coalesce(loadSnapshot))(), [loadSnapshot]);
 
   useEffect(() => {
     let active = true;
