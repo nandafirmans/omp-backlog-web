@@ -62,7 +62,9 @@ export default function App() {
     if (init?.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
     if (init?.method && !['GET', 'HEAD'].includes(init.method)) headers.set('X-CSRF-Token', csrf.current);
     const response = await fetch(path, { ...init, headers, credentials: 'same-origin' });
-    const result: unknown = await response.json();
+    let result: unknown;
+    // Proxy or crash pages are not JSON; keep the status (and 401 logout) instead of a parse error.
+    try { result = await response.json(); } catch { if (response.ok) throw new Error(`Malformed response (${response.status})`); }
     if (!response.ok) {
       if (response.status === 401) { ++refreshSequence.current; csrf.current = ''; setSession(previous => ({ authenticated: false, configured: previous?.configured ?? true, csrf: '' })); setSnapshot(undefined); }
       const message = typeof result === 'object' && result !== null && 'error' in result ? String(result.error) : `Request failed (${response.status})`;
