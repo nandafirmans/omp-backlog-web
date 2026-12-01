@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import type { Repo, Runtime, Settings, Store } from './contracts';
-import { THINKING_LEVELS } from './contracts';
+import { THINKING_LEVELS, isClaimed } from './contracts';
 import { database, digest, subscribe, token, within } from './store';
 import { batchInactive, HttpError, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, deleteTickets, reconcileTickets, ticketDirectory, uploadAttachment, validAttachmentName, writeTicket } from './tickets';
 import { completions } from './completions';
@@ -284,7 +284,7 @@ export function createApi(store: Store, runtime: Runtime, remoteOrigin?: string)
         const ticket = store.get('tickets', `${segments[2]}/${segments[3]}`);
         if (!ticket || ticket.removed || inactive(ticket.repoId, ticket.id)) throw new HttpError(404, 'Ticket not found');
         if (input.revision !== ticket.revision || input.version !== (ticket.executionVersion ?? null)) throw new HttpError(409, 'Ticket or execution settings changed; reload and review');
-        if (['running', 'stopping', 'paused'].includes(ticket.status) || store.list('runs').some(run => run.repoId === ticket.repoId && run.ticketId === ticket.id && ['running', 'stopping', 'paused'].includes(run.status))) throw new HttpError(409, 'Finish owned work before changing settings for the next attempt');
+        if (isClaimed(ticket.status) || store.list('runs').some(run => run.repoId === ticket.repoId && run.ticketId === ticket.id && isClaimed(run.status))) throw new HttpError(409, 'Finish owned work before changing settings for the next attempt');
         const execution = parseExecutionOverrides(input.execution);
         const updated = { ...ticket, execution, executionVersion: randomUUID() };
         store.save('tickets', updated); return json(updated);

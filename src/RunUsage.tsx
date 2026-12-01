@@ -2,6 +2,7 @@ import { Button, Progress, Spin, Tooltip } from 'antd';
 import { ArrowsInIcon, BrainIcon, CoinsIcon, CpuIcon, GaugeIcon, InfoIcon, StackIcon } from '@phosphor-icons/react';
 import { Link } from 'react-router';
 import type { Run } from '../server/contracts';
+import { isClaimed } from '../server/contracts';
 
 const number = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 0 });
 const Help = ({ label, text }: { label: string; text: string }) => <Tooltip title={text}><Button type="text" size="small" aria-label={label} icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip>;
@@ -15,7 +16,7 @@ export default function RunUsage({ run }: { run: Run }) {
   const accountedTotal = tokens ? Math.max(tokens.total, lifecycleTotal ?? 0) : lifecycleTotal;
   const percent = accountedTotal !== undefined && budget && budget > 0 ? accountedTotal / budget * 100 : undefined;
   const contextPercent = context ? context.tokens / context.window * 100 : undefined;
-  const active = ['running', 'stopping', 'paused'].includes(run.status);
+  const active = isClaimed(run.status);
   const model = run.progress?.model ?? (run.configuration ? run.configuration.model || 'OMP default · unresolved' : 'Not recorded');
   return <section className="detail-section run-usage" aria-label="Token usage & compaction">
     <h3><GaugeIcon size={16} aria-hidden="true" />Token usage &amp; compaction</h3>

@@ -4,13 +4,13 @@ import { Button, Checkbox, Dropdown, Input, Modal, Popover, Segmented, Tag, Tool
 import { CircleIcon, ColumnsIcon, HandPalmIcon, DotsSixVerticalIcon, DotsThreeIcon, FolderIcon, ListBulletsIcon, MagnifyingGlassIcon, QuestionIcon, SealCheckIcon, SlidersHorizontalIcon, TrashIcon, TreeStructureIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { Link, useNavigate } from 'react-router';
 import type { Repo, Snapshot, Ticket } from '../server/contracts';
+import { isClaimed } from '../server/contracts';
 import type { RequestApi } from './Workspace';
 import { boardGroups, canMoveTicket, dependentClosure, dropBefore, edgeScroll, groupFor, insertionOrder, sameBoardRevision, transitionFor } from './ticketBoard.ts';
 import './TicketBoard.css';
 import { requestReviewFeedback } from './reviewFeedback';
 import { lifecycleLabels, lifecycleOwnsCompletion } from './lifecyclePresentation';
 
-const activeStatuses: Ticket['status'][] = ['running', 'stopping', 'paused'];
 
 interface Props {
   repo: Repo;
@@ -101,7 +101,7 @@ export default function TicketBoard({ repo, tickets, snapshot, selectedId, busy,
   const visibleColumns = matching.length === 0 && (search.trim() || assistanceOnly) ? [] : columns.filter(group => (assistanceOnly || group.statuses.some(status => !hidden.includes(status))) && (showEmptyColumns || group.tickets.length > 0 || !!dragging && !!transitionFor(dragging, group.id)));
   const hiddenCount = assistanceOnly ? 0 : matching.filter(ticket => hidden.includes(ticket.status)).length;
   const emptyCount = columns.filter(group => group.tickets.length === 0 && group.statuses.some(status => !hidden.includes(status))).length;
-  const claimedRuns = snapshot.runs.filter(run => ['running', 'stopping', 'paused'].includes(run.status));
+  const claimedRuns = snapshot.runs.filter(run => isClaimed(run.status));
   const projectRuns = claimedRuns.filter(run => run.repoId === repo.id);
 
   function focusCard(id: string) {
@@ -192,7 +192,7 @@ export default function TicketBoard({ repo, tickets, snapshot, selectedId, busy,
     const tickets = latest.current.tickets.filter(ticket => !ticket.removed);
     const ids = dependentClosure(tickets, source.id);
     const doomed = tickets.filter(ticket => ids.includes(ticket.id));
-    const owned = doomed.find(ticket => activeStatuses.includes(ticket.status));
+    const owned = doomed.find(ticket => isClaimed(ticket.status));
     if (owned) { setAnnouncement(`${owned.id} is ${label(owned.status)}. Stop it before deleting ${source.id}.`); focusCard(source.id); return; }
     locked.current = true;
     setConfirming(true);
@@ -296,7 +296,7 @@ export default function TicketBoard({ repo, tickets, snapshot, selectedId, busy,
                     { key: 'up', label: 'Move up in column', disabled: !movable || !previous, onClick: () => void move(value, column.id, previous?.id) },
                     { key: 'down', label: 'Move down in column', disabled: !movable || !next, onClick: () => void move(value, column.id, afterNext?.id) },
                     { type: 'divider' },
-                    { key: 'delete', danger: true, label: 'Delete…', disabled: disabled || activeStatuses.includes(value.status), onClick: () => void remove(value) },
+                    { key: 'delete', danger: true, label: 'Delete…', disabled: disabled || isClaimed(value.status), onClick: () => void remove(value) },
                   ] }}><Button ref={element => { if (element) controls.current.set(value.id, element); else controls.current.delete(value.id); }} type="text" aria-label={`Actions for ${value.id}`} disabled={disabled} icon={<DotsThreeIcon size={20} aria-hidden="true" />} /></Dropdown></div>
                 <Link draggable={false} className="board-ticket-title" aria-current={selectedId === value.id ? 'page' : undefined} onClick={event => onOpen(event.currentTarget)} to={details}><strong>{value.title || value.id}</strong></Link>
                 <div className="board-ticket-details">

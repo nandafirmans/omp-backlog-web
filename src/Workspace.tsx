@@ -4,6 +4,7 @@ import { Button, Checkbox, Input, InputNumber, message as toastApi, Modal, Radio
 import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, ArrowsInIcon, ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BrainIcon, CaretRightIcon, ChatCircleDotsIcon, CheckCircleIcon, ClockCounterClockwiseIcon, CodeIcon, CoinsIcon, CopyIcon, CpuIcon, DownloadSimpleIcon, EyeIcon, FileTextIcon, FloppyDiskIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderSimpleIcon, GaugeIcon, GearSixIcon, GitBranchIcon, GitCommitIcon, HouseLineIcon, InfoIcon, LightningIcon, ListChecksIcon, PaperclipIcon, PaperPlaneRightIcon, PauseIcon, PencilSimpleIcon, PlayIcon, PlusIcon, RobotIcon, SealCheckIcon, ShieldCheckIcon, SlidersIcon, StackIcon, TerminalWindowIcon, TicketIcon, TimerIcon, TreeStructureIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react';
 import { Link, useBlocker, useLinkClickHandler, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { Dialog, Mode, Repo, Run, Settings, Snapshot, Ticket } from '../server/contracts';
+import { isClaimed } from '../server/contracts';
 import type { DialogForm as ParsedForm, FormField } from '../server/form-dialog';
 import { attachmentReference } from './attachments';
 import type { AttachmentReference, StagedAttachment } from './attachments';
@@ -32,7 +33,6 @@ interface Props { snapshot: Snapshot; api: RequestApi; refresh: () => Promise<vo
 const encode = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
-const activeStatuses = ['running', 'stopping', 'paused'];
 const modes: Record<Mode, string> = { paused: 'Paused', approved: 'Approved tickets only', automatic: 'Automatic' };
 const modeIcons = { paused: PauseIcon, approved: ShieldCheckIcon, automatic: LightningIcon };
 const modeOptions = (Object.entries(modes) as [Mode, string][]).map(([value, text]) => {
@@ -68,7 +68,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
   const tickets = snapshot.tickets.filter(value => value.repoId === repo?.id).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   const ticket = tickets.find(value => value.id === ticketId);
   const selectedRun = snapshot.runs.find(value => value.id === runId);
-  const claimedRuns = snapshot.runs.filter(value => activeStatuses.includes(value.status));
+  const claimedRuns = snapshot.runs.filter(value => isClaimed(value.status));
   const busy = !!pending;
   const queueSummaries = new Map<string, { total: number; counts: Partial<Record<Ticket['status'], number>> }>();
   for (const item of snapshot.tickets) {
@@ -131,7 +131,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
         })}
       </ul> : <div className="panel empty-state"><FolderIcon className="project-folder-icon" size={40} weight="duotone" aria-hidden="true" /><h2>No projects yet</h2><p>Add a local folder to get started. New projects start paused.</p></div>}
     </section> : settingsView ? <SettingsPanel key="settings" settings={snapshot.settings} api={api} execute={execute} busy={busy} /> : repo ? <>
-      {assisting ? <TicketEditor key={`agent-${repo.id}`} assisted repo={repo} api={api} execute={execute} busy={busy} onCreated={id => { void navigate(`/projects/${encode(repo.id)}/tickets/${encode(id)}`); }} onRun={setRunId} runs={[]} /> : reviewing ? <WorkspaceCommit key={repo.handoff?.id ?? 'none'} repo={repo} api={api} disabled={busy || snapshot.runs.some(run => run.repoId === repo.id && activeStatuses.includes(run.status))} onCommitted={refresh} /> : <>
+      {assisting ? <TicketEditor key={`agent-${repo.id}`} assisted repo={repo} api={api} execute={execute} busy={busy} onCreated={id => { void navigate(`/projects/${encode(repo.id)}/tickets/${encode(id)}`); }} onRun={setRunId} runs={[]} /> : reviewing ? <WorkspaceCommit key={repo.handoff?.id ?? 'none'} repo={repo} api={api} disabled={busy || snapshot.runs.some(run => run.repoId === repo.id && isClaimed(run.status))} onCommitted={refresh} /> : <>
       <header className="project-header">
         <div className="project-title"><h1 title={repo.path}>{repo.name}</h1><p className="execution-context">{repo.mode === 'paused' ? 'New starts paused. Current runs continue.' : repo.mode === 'approved' ? 'Only approved revisions may start. Dependencies and global capacity still apply.' : 'Automatic execution enabled. Eligible revisions may run without individual approval.'}{snapshot.settings.paused && ' Global scheduler also paused.'} {claimedRuns.length}/{snapshot.settings.maxConcurrentTickets} global slots occupied. One run per project.</p></div>
         <div className="project-controls">
@@ -141,12 +141,12 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
           <Tooltip title="Create with agent"><Button href={`${newTicketPath}/agent`} aria-label="Create with agent" icon={<ChatCircleDotsIcon size={16} aria-hidden="true" />} onClick={openAgentTicket} /></Tooltip>
         </div>
       </header>
-      {completionOpen && !ticketId && !creating && <CompletionPolicy key={`completion-${repo.id}`} repo={repo} settings={snapshot.settings} api={api} execute={execute} busy={busy} owned={snapshot.runs.some(run => run.repoId === repo.id && activeStatuses.includes(run.status))} onClose={() => setCompletionOpen(false)} />}
+      {completionOpen && !ticketId && !creating && <CompletionPolicy key={`completion-${repo.id}`} repo={repo} settings={snapshot.settings} api={api} execute={execute} busy={busy} owned={snapshot.runs.some(run => run.repoId === repo.id && isClaimed(run.status))} onClose={() => setCompletionOpen(false)} />}
       {!repo.git && <p className="warning-text">Non-Git workspace. Git changed-file tracking is unavailable.</p>}
       {repo.handoff && <section className="workspace-handoff" aria-label="Workspace handoff">
         <div className="workspace-handoff-summary">
           <div className="workspace-handoff-message"><h2>New starts blocked</h2><p>{repo.handoff.files.length ? `Review workspace changes before the next ticket · ${repo.handoff.files.length} recorded ${repo.handoff.files.length === 1 ? 'path' : 'paths'}.` : 'Workspace inspection needs operator review before the next ticket.'}</p><p className="workspace-handoff-next">{handoffNextSteps(repo.handoff, tickets)}</p></div>
-          <div className="toolbar workspace-handoff-actions"><Button href={`/projects/${encode(repo.id)}/review`} icon={<GitCommitIcon size={16} aria-hidden="true" />} onClick={openReview}>Review &amp; commit</Button><Button disabled={busy || snapshot.runs.some(run => run.repoId === repo.id && activeStatuses.includes(run.status))} onClick={async () => {
+          <div className="toolbar workspace-handoff-actions"><Button href={`/projects/${encode(repo.id)}/review`} icon={<GitCommitIcon size={16} aria-hidden="true" />} onClick={openReview}>Review &amp; commit</Button><Button disabled={busy || snapshot.runs.some(run => run.repoId === repo.id && isClaimed(run.status))} onClick={async () => {
             if (!await modal.confirm({ title: 'Recheck reconciled workspace?', content: 'This only inspects Git status. A clean result releases this project gate; eligible tickets may start under existing permissions. Dirty or unavailable Git remains blocked. No files will be changed.', okText: 'Recheck workspace', cancelText: 'Keep blocked' })) return;
             await execute('Workspace reconciled. Existing execution permissions still apply.', async () => { await api(`/api/repos/${encode(repo.id)}/reconcile-workspace`, json('POST', { handoffId: repo.handoff!.id })); });
           }}>Recheck workspace</Button></div>
@@ -226,7 +226,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
   const editorBusy = busy || agentBusy;
   const unsaved = (!assisted && dirty) || recoveryDirty || executionDirty || agentDirty || agentBusy || stagedCount > 0 || (!ticket && hasServerTicket);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !savedNavigation.current && currentLocation.pathname !== nextLocation.pathname);
-  const working = !!ticket && activeStatuses.includes(ticket.status);
+  const working = !!ticket && isClaimed(ticket.status);
   const path = ticket ? `/api/repos/${encode(ticket.repoId)}/tickets/${encode(ticket.id)}` : '';
   const attachmentBase = path ? `${path}/attachments/` : '';
   const currentRun = runs.find(run => run.id === ticket?.runId);

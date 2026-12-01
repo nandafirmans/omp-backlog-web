@@ -4,6 +4,7 @@ import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { Dialog, HostVerification, RecoveryHistory, Repo, Run, Runtime, Status, Store, Ticket } from './contracts';
+import { isClaimed } from './contracts';
 import { batchInactive, reconcileTickets, snapshotTicket } from './tickets';
 import { accountedTokens, object, RpcProcess } from './rpc';
 import type { Frame } from './rpc';
@@ -20,7 +21,6 @@ import { checkOmpMajor } from './drafting';
 import { formAnswer, parseDialogForm } from './form-dialog';
 import { groupMembers, identity, processInfo } from './process-identity';
 
-const CLAIMED: Status[] = ['running', 'stopping', 'paused'];
 const QUIET_MS = 1_000;
 const TRANSCRIPT_LIMIT = 192_000;
 interface Result { status: 'complete' | 'blocked'; evidence: string[]; blocker: string | null; details?: Run['blockerDetails'] }
@@ -159,7 +159,7 @@ export function assertAutonomyAuthority(store: Store, run: Run) {
     || (lifecycle.authorSessionFile !== undefined && lifecycle.authorSessionFile !== run.sessionFile)
     || run.status !== 'running' || (run.workspace
       ? claimedWorkspaceConflict(store, repo, run.workspace, run.id)
-      : store.list('runs').some(other => other.id !== run.id && CLAIMED.includes(other.status)))) {
+      : store.list('runs').some(other => other.id !== run.id && isClaimed(other.status)))) {
     throw new Error('Autonomous authority revoked, requirements changed, or execution ownership lost; assistance required');
   }
   if (run.progress && Date.now() >= run.progress.deadline) throw new Error('Whole-attempt execution deadline exhausted');
@@ -196,7 +196,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     const configured = store.settings().maxConcurrentTickets;
     const capacity = Number.isInteger(configured) && configured >= 1 && configured <= 4 ? configured : 1;
     let claimed = 0;
-    for (const run of store.list('runs')) if (CLAIMED.includes(run.status)) claimed++;
+    for (const run of store.list('runs')) if (isClaimed(run.status)) claimed++;
     return claimed < capacity;
   }
   function executionFor(run: Run, repo: Repo, ticket: Ticket) {
@@ -215,7 +215,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
   function updateTicket(run: Run, status: Status, error: string | null = null) {
     const ticket = store.get('tickets', `${run.repoId}/${run.ticketId}`);
     if (ticket?.runId !== run.id) return;
-    if (ticket.revision === run.revision || CLAIMED.includes(status)) store.save('tickets', { ...ticket, status, error });
+    if (ticket.revision === run.revision || isClaimed(status)) store.save('tickets', { ...ticket, status, error });
     else store.save('tickets', { ...ticket, status: 'draft', approvedRevision: null, error: null });
   }
 
@@ -1055,7 +1055,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
 
   async function recover() {
     for (const run of store.list('runs')) {
-      if (!CLAIMED.includes(run.status) || executions.has(run.id) || controls.has(run.id)) continue;
+      if (!isClaimed(run.status) || executions.has(run.id) || controls.has(run.id)) continue;
       if (run.status === 'paused' && !run.pid) continue;
       let uncertain: string | null = null;
       if (run.pid) {
@@ -1157,7 +1157,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     const repos = store.list('repos').sort((a, b) => a.lastStarted - b.lastStarted || a.id.localeCompare(b.id));
     for (const repo of repos) {
       if (closed || store.settings().paused || !hasCapacity()) return;
-      if (store.list('runs').some(run => run.repoId === repo.id && CLAIMED.includes(run.status))) continue;
+      if (store.list('runs').some(run => run.repoId === repo.id && isClaimed(run.status))) continue;
       const tickets = store.list('tickets').filter((ticket) => ticket.repoId === repo.id && eligible(store, repo, ticket)).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
       for (const candidate of tickets) {
         const observed = stable.get(key(candidate));

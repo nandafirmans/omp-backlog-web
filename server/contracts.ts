@@ -5,6 +5,9 @@ import type { DialogForm } from './form-dialog';
 export type Mode = 'paused' | 'approved' | 'automatic';
 export type EngineeringMode = 'standard' | 'pstack';
 export type Status = 'draft' | 'ready' | 'running' | 'stopping' | 'paused' | 'blocked' | 'failed' | 'interrupted' | 'needs_review' | 'done';
+/** Statuses whose run still owns its workspace and a scheduler slot. */
+export const CLAIMED_STATUSES: readonly Status[] = ['running', 'stopping', 'paused'];
+export const isClaimed = (status: Status) => CLAIMED_STATUSES.includes(status);
 export interface VerificationRecipe { argv: string[]; files: string[]; timeoutSeconds: number }
 /** A package script the owner may pick as the check command; never applied without explicit selection. */
 export interface CheckSuggestion { name: string; script: string; argv: string[]; files: string[] }

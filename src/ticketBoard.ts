@@ -1,9 +1,10 @@
 import type { Ticket } from '../server/contracts';
+import { CLAIMED_STATUSES, isClaimed } from '../server/contracts';
 
 export const boardGroups: { id: string; label: string; statuses: Ticket['status'][] }[] = [
   { id: 'draft', label: 'Draft', statuses: ['draft'] },
   { id: 'ready', label: 'Ready', statuses: ['ready'] },
-  { id: 'active', label: 'In progress', statuses: ['running', 'stopping', 'paused'] },
+  { id: 'active', label: 'In progress', statuses: [...CLAIMED_STATUSES] },
   { id: 'attention', label: 'Needs attention', statuses: ['failed', 'blocked', 'interrupted'] },
   { id: 'review', label: 'Needs review', statuses: ['needs_review'] },
   { id: 'done', label: 'Done', statuses: ['done'] },
@@ -14,7 +15,7 @@ export function groupFor(status: Ticket['status']) {
 }
 
 export function canMoveTicket(ticket: Ticket) {
-  return !ticket.removed && !ticket.error && !['running', 'stopping', 'paused'].includes(ticket.status);
+  return !ticket.removed && !ticket.error && !isClaimed(ticket.status);
 }
 
 export function transitionFor(ticket: Ticket, destination: string) {

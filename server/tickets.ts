@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { dlopen, ptr, read } from 'bun:ffi';
 import type { Attachment, Mode, Repo, Store, Ticket } from './contracts';
+import { isClaimed } from './contracts';
 import { database, digest, within } from './store';
 
 export const MAX_MARKDOWN = 512 * 1024;
@@ -151,7 +152,7 @@ async function reconcile(store: Store, force: boolean): Promise<void> {
         ticket = { ...ticket, ...content, error: !changed && previous?.error?.startsWith('Dependency ') ? previous.error : null };
         try { const parsed = parseTicket(content.markdown, id); validateAttachmentPurposes(content.markdown, content.attachments); ticket = { ...ticket, title: parsed.title, dependencies: parsed.dependencies, criteria: parsed.criteria }; }
         catch (error) { ticket.error = error instanceof Error ? error.message : 'Invalid ticket'; }
-        if (changed) { ticket.approvedRevision = null; if (!['running', 'stopping', 'paused'].includes(ticket.status)) ticket.status = 'draft'; }
+        if (changed) { ticket.approvedRevision = null; if (!isClaimed(ticket.status)) ticket.status = 'draft'; }
       } catch (error) { ticket.error = error instanceof Error ? error.message : 'Cannot read ticket'; ticket.approvedRevision = null; }
       // Filesystem awaits must not restore an old scheduler status or approval.
       const latest = store.get('tickets', key);
@@ -159,7 +160,7 @@ async function reconcile(store: Store, force: boolean): Promise<void> {
         const changed = latest.revision !== ticket.revision;
         ticket = { ...latest, title: ticket.title, markdown: ticket.markdown, revision: ticket.revision, dependencies: ticket.dependencies, criteria: ticket.criteria, attachments: ticket.attachments, error: ticket.error, removed: false };
         if (changed || ticket.error) ticket.approvedRevision = null;
-        if (changed && !['running', 'stopping', 'paused'].includes(latest.status)) ticket.status = 'draft';
+        if (changed && !isClaimed(latest.status)) ticket.status = 'draft';
       }
       if (JSON.stringify(ticket) !== JSON.stringify(latest)) store.save('tickets', ticket);
     }
@@ -215,7 +216,7 @@ export function deleteTickets(store: Store, repo: Repo, id: string, expected: st
     if (!tickets.some(item => item.id === id)) throw new HttpError(404, 'Ticket not found');
     const ids = dependentClosure(tickets, id);
     if (ids.length !== expected.length || ids.some(item => !expected.includes(item))) throw new HttpError(409, 'Dependent tickets changed. Review the list and confirm again.');
-    const owned = tickets.find(item => ids.includes(item.id) && ['running', 'stopping', 'paused'].includes(item.status));
+    const owned = tickets.find(item => ids.includes(item.id) && isClaimed(item.status));
     if (owned) throw new HttpError(409, `${owned.id} is ${owned.status}; stop it before deleting`);
     const reserved = ids.find(item => batchReserved(store, repo, item) || batchInactive(store, repo.path, item));
     if (reserved) throw new HttpError(409, `${reserved} is reserved by an agent batch review`);
