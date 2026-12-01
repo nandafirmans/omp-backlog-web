@@ -301,7 +301,7 @@ Use an application-owned launch overlay rather than modifying global OMP setting
 
 Only one mechanism owns each level of continuation:
 
-- OMP goal mode continues work inside a ticket.
+- OMP goal mode continues work inside a human-reviewed ticket; autonomous attempts continue only through host prompts (bounded corrections, recovery, one report reminder).
 - Scheduler advances between tickets.
 - Do not layer /loop over both.
 
@@ -382,7 +382,7 @@ Implement in this priority order:
 ### 3. Correct blocked-goal lifecycle
 
 - An unresolved prerequisite produces a blocked result with partial evidence, exact prerequisite, and required unblock action—not a claim that the objective was achieved.
-- Host pauses goal continuation and coordinates settlement/shutdown. Do not instruct the agent to complete an unmet goal; the model goal tool has no pause operation.
+- Host pauses goal continuation where a native goal exists and coordinates settlement/shutdown. Do not instruct the agent to complete an unmet goal; the model goal tool has no pause operation.
 - Preserve evidence and partial changes; release execution ownership only after child work is observed stopped. Unchanged blockers require explicit retry, not an automatic loop.
 - Acceptance: a blocked submission reaches Blocked without falsely completing the goal or leaving child work running; dependent tickets remain ineligible.
 
@@ -536,7 +536,7 @@ Authorized implementation extends the existing OMP scheduler, not Cursor/Codex e
 - Autonomous implementation and authorized correction/recovery use explicit prompts with native goal mode disabled. The host still owns correction limits, exact-candidate re-verification and fresh reviewer sessions.
 - One slot per attempt and fixed whole-attempt deadline/cumulative tokens across its roles. Independent repositories may own separate slots. Host receipts, author claims and independent review judgments remain distinct. Missing checks, stale recipe/candidate/requirements, identity mismatch, inconclusive review or exhausted bounds cannot publish.
 - One shared recovery allowance covers narrow `incomplete_verification` continuation and host-reproduced, scoped engineering blockers. Both resume the original author within original limits. No general install/setup repair, credential invention, or automatic interrupted mutation replay is authorized.
-- Durable publication intent recognizes the existing exact commit after crash, preserves unrelated staging/foreign locks and does not duplicate commits. Verified no-op Done creates no empty commit. Existing handoff gates are never implicitly cleared.
+- Durable publication intent recognizes the existing exact commit after crash, preserves unrelated staging/foreign locks and does not duplicate commits. Verified no-op Done creates no empty commit. Existing handoff gates are never implicitly cleared, except that a continued Autonomous Retry's own publication rechecks and clears its gate when the workspace is clean.
 - UI separates project start/completion settings, commissioned policy confirmation, run stages/host proof/review/publication, and assistance count/filter. Default human review and operator Review & commit remain.
 - Initial verification used disposable Git/protocol children and authenticated browser surfaces, not a real provider. Phase 5 subsequently exercised real native OMP/provider Human Needs review, autonomous host verification/fresh restricted review/guarded local publication/Done, and dependent Investigation no-op completion. All projects/data were disposable. No production repository commit or build was made; exact results and coverage limits are in the current workflow.
 

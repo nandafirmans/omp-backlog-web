@@ -224,7 +224,7 @@ Needs review, never automatic Done
     └─ Human requests changes + feedback → Ready for another attempt
 ```
 
-The scheduler selects tickets; native OMP goal mode continues work within one ticket. There is no additional `/loop` or second scheduler. Global capacity defaults to 1 and accepts 1–4 in Settings. Only independent repositories may run concurrently. Running, stopping and paused owners retain slots; aliases, overlapping paths and shared Git common directories remain mutually exclusive. See [Phase 6 ownership and isolation](phase-6-concurrent-execution.md).
+The scheduler selects tickets. Native OMP goal mode continues work within a human-reviewed ticket; autonomous attempts continue only through host prompts (bounded corrections, recovery, one report reminder). There is no additional `/loop` or second scheduler. Global capacity defaults to 1 and accepts 1–4 in Settings. Only independent repositories may run concurrently. Running, stopping and paused owners retain slots; aliases, overlapping paths and shared Git common directories remain mutually exclusive. See [Phase 6 ownership and isolation](phase-6-concurrent-execution.md).
 
 Global Settings offers discovered workspace-default model and thinking choices, with explicit OMP defaults. Metadata discovery uses the restricted drafting profile and submits no prompt or goal; its default model can differ from normal execution configuration. Explicit thinking is checked and verified before a fresh run prompts; existing/resumed session thinking is preserved. Saved tickets can now override these defaults for their next fresh attempt; see below and [execution settings](../README.md#execution-model-and-thinking).
 
