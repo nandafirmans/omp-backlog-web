@@ -2,10 +2,11 @@ import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, FloppyDiskIcon, WarningC
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'antd';
 import { Link } from 'react-router';
-import type { Repo, Run, RunSummary, Snapshot, Ticket } from '../server/contracts';
+import type { Repo, Run, RunSummary, Ticket } from '../server/contracts';
 import type { RequestApi } from './Workspace';
 import MarkdownEditor from './MarkdownEditor';
 import RecoveryHistory from './RecoveryHistory';
+import { hasStatus } from '../server/errors';
 
 interface Props {
   repo: Repo; ticket: Ticket; run: RunSummary; api: RequestApi; disabled: boolean;
@@ -86,10 +87,13 @@ export default function BlockedRecovery({ repo, ticket, run, api, disabled, exec
       {(stale || error) && <Button icon={<ArrowClockwiseIcon size={16} aria-hidden="true" />} disabled={disabled} onClick={async () => {
         if (dirty && !await modal.confirm({ title: 'Replace unsaved recovery instructions?', content: 'Copy your instructions first if you need both versions.', okText: 'Load saved note', cancelText: 'Keep my text' })) return;
         await execute('Current recovery note loaded. Review the current requirements before retrying.', async () => {
-          const state = await api<Snapshot>('/api/state');
-          const currentRun = state.runs.find(value => value.id === run.id);
-          const currentTicket = state.tickets.find(value => value.repoId === ticket.repoId && value.id === ticket.id);
-          if (!currentRun || !currentTicket || currentTicket.runId !== currentRun.id) throw new Error('Source run changed; reopen the current ticket.');
+          const changed = new Error('Source run changed; reopen the current ticket.');
+          const missing = (cause: unknown) => { throw hasStatus(cause, 404) ? changed : cause; };
+          const [currentRun, currentTicket] = await Promise.all([
+            api<Run>(`/api/runs/${encodeURIComponent(run.id)}`).catch(missing),
+            api<Ticket>(`/api/repos/${encodeURIComponent(ticket.repoId)}/tickets/${encodeURIComponent(ticket.id)}`).catch(missing),
+          ]);
+          if (currentTicket.removed || currentTicket.runId !== currentRun.id) throw changed;
           setBase({ note: currentRun.recoveryNote, revision: currentTicket.revision, suggested }); setInstructions(currentRun.recoveryNote?.instructions ?? suggested); setError('');
         });
       }}>Load saved note</Button>}

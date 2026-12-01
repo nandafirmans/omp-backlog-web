@@ -154,4 +154,18 @@ describe('dashboard access and mutation permission', () => {
     expect((await request('/api/logout', { method: 'POST', headers: { ...headers, 'X-CSRF-Token': csrf } })).status).toBe(200);
     expect((await request('/api/state', { headers: { Cookie: cookie } })).status).toBe(401);
   });
+  test('ticket reads return one repository ticket or its list without the full snapshot', async () => {
+    expect((await request(`/api/repos/${repo.id}/tickets/T006`)).status).toBe(401);
+    const password = crypto.randomUUID() + crypto.randomUUID();
+    database(store).query('INSERT OR REPLACE INTO owner (id, username, hash) VALUES (1, ?, ?)').run('acceptance', await Bun.password.hash(password, { algorithm: 'argon2id' }));
+    const login = await request('/api/login', { method: 'POST', headers: { Origin: 'http://127.0.0.1:4310', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'acceptance', password }) });
+    const headers = { Cookie: login.headers.get('set-cookie')!.split(';')[0] };
+    const one = await request(`/api/repos/${repo.id}/tickets/T006`, { headers });
+    expect(one.status).toBe(200);
+    expect(await one.json()).toEqual(JSON.parse(JSON.stringify(store.get('tickets', `${repo.id}/T006`))));
+    const list = await (await request(`/api/repos/${repo.id}/tickets`, { headers })).json() as { repoId: string; id: string }[];
+    expect(list.map(ticket => ticket.id)).toContain('T006');
+    expect(list.every(ticket => ticket.repoId === repo.id)).toBe(true);
+    expect((await request(`/api/repos/${repo.id}/tickets/T999`, { headers })).status).toBe(404);
+  });
 });

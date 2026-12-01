@@ -24,7 +24,7 @@ import BudgetRetry, { budgetExhausted } from './BudgetRetry';
 import CompletionPolicy from './CompletionPolicy';
 import LifecycleProgress from './LifecycleProgress';
 import { lifecycleLabels, lifecycleOwnsCompletion } from './lifecyclePresentation';
-import { errorMessage } from '../server/errors';
+import { errorMessage, hasStatus } from '../server/errors';
 
 const RichMarkdownEditor = lazy(() => import('./RichMarkdownEditor'));
 
@@ -265,8 +265,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
   }
 
   async function recoverUpload(file: StagedAttachment, before: Ticket): Promise<Ticket | undefined> {
-    const state = await api<Snapshot>('/api/state');
-    const current = state.tickets.find(value => value.repoId === repo.id && value.id === before.id);
+    const current = await api<Ticket>(`/api/repos/${encode(repo.id)}/tickets/${encode(before.id)}`).catch(cause => { if (hasStatus(cause, 404)) return undefined; throw cause; });
     const alreadyKnown = before.attachments.some(value => value.name === file.name);
     if (!current || current.markdown !== before.markdown || current.attachments.length !== before.attachments.length + (alreadyKnown ? 0 : 1)) return;
     if (!before.attachments.every(old => current.attachments.some(value => value.name === old.name && value.hash === old.hash))) return;
@@ -357,12 +356,12 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
       try {
         if (!ticket && !serverTicket.current) {
           if (!createAttempt.current) {
-            const state = await api<Snapshot>('/api/state');
-            createAttempt.current = { markdown: submitted, previousIds: new Set(state.tickets.filter(value => value.repoId === repo.id).map(value => value.id)) };
+            const tickets = await api<Ticket[]>(`/api/repos/${encode(repo.id)}/tickets`);
+            createAttempt.current = { markdown: submitted, previousIds: new Set(tickets.map(value => value.id)) };
           } else {
-            const state = await api<Snapshot>('/api/state');
+            const tickets = await api<Ticket[]>(`/api/repos/${encode(repo.id)}/tickets`);
             const attempt = createAttempt.current;
-            const created = state.tickets.find(value => value.repoId === repo.id && !attempt.previousIds.has(value.id) && value.markdown === attempt.markdown);
+            const created = tickets.find(value => !attempt.previousIds.has(value.id) && value.markdown === attempt.markdown);
             if (created) acceptRevision(created);
           }
           if (!serverTicket.current) {
@@ -391,8 +390,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
     if (!identity) return;
     if (dirty && !await modal.confirm({ title: 'Replace unsaved draft?', content: 'Replace your unsaved editor contents with the current file? Copy or download your draft first.', okText: 'Load current version', cancelText: 'Keep draft', okButtonProps: { danger: true } })) return;
     await execute('Current revision loaded. Staged attachments preserved.', async () => {
-      const state = await api<Snapshot>('/api/state');
-      const current = state.tickets.find(value => value.repoId === repo.id && value.id === identity.id);
+      const current = await api<Ticket>(`/api/repos/${encode(repo.id)}/tickets/${encode(identity.id)}`).catch(cause => { if (hasStatus(cause, 404)) return undefined; throw cause; });
       if (!current || current.removed) throw new Error('Ticket file is missing. Restore it before reconciling this draft.');
       setDraft(current.markdown);
       acceptRevision(current);

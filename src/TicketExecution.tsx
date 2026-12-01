@@ -1,7 +1,7 @@
 import { ArrowClockwiseIcon, BrainIcon, CoinsIcon, CpuIcon, FloppyDiskIcon, GearSixIcon, InfoIcon, RocketLaunchIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, InputNumber, Modal, Select, Tooltip } from 'antd';
-import type { ExecutionOverrides, Settings, Snapshot, Ticket } from '../server/contracts';
+import type { ExecutionOverrides, Settings, Ticket } from '../server/contracts';
 import type { RequestApi } from './Workspace';
 import ModelPicker from './ModelPicker';
 
@@ -82,8 +82,8 @@ export default function TicketExecution({ ticket, settings, api, disabled, onDir
     {(stale || loadError) && <div className="error-banner" role="alert"><p>{loadError || 'Ticket revision or execution settings changed.'} Your selections are preserved. Copy them before loading the current settings.</p><Button icon={<ArrowClockwiseIcon size={16} aria-hidden="true" />} disabled={disabled} onClick={async () => {
       if (dirty && !await modal.confirm({ title: 'Replace unsaved execution settings?', okText: 'Load current settings', cancelText: 'Keep editing' })) return;
       await execute('Current ticket settings loaded.', async () => {
-        const state = await api<Snapshot>('/api/state'); const current = state.tickets.find(value => value.repoId === ticket.repoId && value.id === ticket.id);
-        if (!current || current.removed) throw new Error('Ticket unavailable');
+        const current = await api<Ticket>(`/api/repos/${encodeURIComponent(ticket.repoId)}/tickets/${encodeURIComponent(ticket.id)}`);
+        if (current.removed) throw new Error('Ticket unavailable');
         setBase({ execution: current.execution ?? {}, version: current.executionVersion ?? null, revision: current.revision }); setDraft(current.execution ?? {}); setLoadError('');
       });
     }}>Load current execution settings</Button></div>}

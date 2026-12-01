@@ -244,10 +244,17 @@ export function createApi(store: Store, runtime: Runtime, remoteOrigin?: string)
           store.save('repos', updated); runtime.wake(); return json(updated);
           });
         }
+        if (segments[3] === 'tickets' && segments.length === 4 && request.method === 'GET') return json(store.list('tickets').filter(ticket => ticket.repoId === repo.id && !inactive(repo.id, ticket.id)));
         if (segments[3] === 'tickets' && segments.length === 4 && request.method === 'POST') { const input = await body(request); const ticket = await writeTicket(store, repo, string(input.markdown, 'markdown', MAX_MARKDOWN)); runtime.wake(); return json(ticket, 201); }
         if (segments[3] === 'tickets' && segments[4]) {
           const id = segments[4];
           if (inactive(repo.id, id)) throw new HttpError(404, 'Ticket not found');
+          if (segments.length === 5 && request.method === 'GET') {
+            // Removed tickets are returned so callers can tell "removed" from "never existed".
+            const ticket = store.get('tickets', `${repo.id}/${id}`);
+            if (!ticket) throw new HttpError(404, 'Ticket not found');
+            return json(ticket);
+          }
           if (segments.length === 6 && segments[5] === 'publications' && request.method === 'GET') {
             const ticket = store.get('tickets', `${repo.id}/${id}`);
             if (!ticket || ticket.removed) throw new HttpError(404, 'Ticket not found');
