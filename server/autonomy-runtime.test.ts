@@ -22,12 +22,12 @@ async function until<T>(observe: () => T | undefined | false | Promise<T | undef
   throw new Error('Autonomous protocol fixture timed out');
 }
 interface Harness { root: string; store: Store; repo: Repo; config: string; runtime: Runtime | null; start(): Promise<void> }
-async function fixture(scenario: string, run: (h: Harness) => Promise<void>, options: { goalCompletes?: boolean; forgetFirstAttemptFile?: boolean; engineeringMode?: 'standard' | 'pstack'; mode?: Repo['mode']; human?: boolean; holdAuthor?: boolean; holdReview?: boolean; slowVerification?: boolean; probeBarrier?: boolean; inheritReviewer?: boolean; dependent?: boolean; authorBarrier?: boolean; recoveryBarrier?: boolean; repairTokens?: number; tokenBudget?: number; timeLimitMinutes?: number } = {}) {
+async function fixture(scenario: string, run: (h: Harness) => Promise<void>, options: { forgetFirstAttemptFile?: boolean; misreportOnce?: boolean; engineeringMode?: 'standard' | 'pstack'; mode?: Repo['mode']; human?: boolean; holdAuthor?: boolean; holdReview?: boolean; slowVerification?: boolean; probeBarrier?: boolean; inheritReviewer?: boolean; dependent?: boolean; authorBarrier?: boolean; recoveryBarrier?: boolean; repairTokens?: number; tokenBudget?: number; timeLimitMinutes?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'omp-autonomous-protocol-'));
   const store = createStore(join(root, 'private'));
   const path = join(root, 'project'); await mkdir(path);
   const config = join(root, 'fixture.json');
-  await writeFile(config, JSON.stringify({ scenario, goalCompletes: options.goalCompletes, forgetFirstAttemptFile: options.forgetFirstAttemptFile, holdAuthor: options.holdAuthor, holdReview: options.holdReview, authorBarrier: options.authorBarrier, recoveryBarrier: options.recoveryBarrier, repairTokens: options.repairTokens }));
+  await writeFile(config, JSON.stringify({ scenario, forgetFirstAttemptFile: options.forgetFirstAttemptFile, misreportOnce: options.misreportOnce, holdAuthor: options.holdAuthor, holdReview: options.holdReview, authorBarrier: options.authorBarrier, recoveryBarrier: options.recoveryBarrier, repairTokens: options.repairTokens }));
   const executable = join(root, 'protocol-child');
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   await writeFile(executable, `#!/bin/sh\nBUN_BE_BUN=1 exec ${quote(process.execPath)} ${quote(join(import.meta.dir, 'fixtures/autonomy-child.ts'))} --fixture-config ${quote(config)} "$@"\n`, { mode: 0o700 });
@@ -58,19 +58,18 @@ async function fixture(scenario: string, run: (h: Harness) => Promise<void>, opt
   }
 }
 const terminal = (h: Harness) => until(() => h.store.list('runs').find(run => ['done', 'failed', 'blocked', 'needs_review', 'interrupted'].includes(run.status)));
-interface ProtocolEvent { event: string; pid: number; sessionId: string; reviewer: boolean; resumed?: boolean; command?: string; op?: string; message?: string; objective?: string; tools?: string[]; id?: string; rejected?: boolean; args?: string[]; turn?: number; proof?: string; tokens?: number }
+interface ProtocolEvent { event: string; pid: number; sessionId: string; reviewer: boolean; resumed?: boolean; command?: string; op?: string; message?: string; tools?: string[]; id?: string; rejected?: boolean; args?: string[]; turn?: number; proof?: string; tokens?: number }
 async function protocolEvents(h: Harness): Promise<ProtocolEvent[]> {
   return (await readFile(`${h.config}.events`, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as ProtocolEvent);
 }
-function expectNativeAuthorLifecycle(events: ProtocolEvent[], attempts: number) {
+function expectNativeAuthorLifecycle(events: ProtocolEvent[], attempts: number, human = false) {
   const authors = events.filter(event => !event.reviewer);
   const prompts = authors.filter(event => event.event === 'prompt');
   expect(prompts.map(event => event.message?.startsWith('/skill:poteto-mode\n'))).toEqual(Array.from({ length: attempts }, (_, index) => index === 0));
   expect(authors.filter(event => event.command === 'get_available_commands')).toHaveLength(attempts);
   expect(authors.filter(event => event.command === 'get_messages')).toHaveLength(2);
   expect(authors.filter(event => event.event === 'native-skill-record')).toHaveLength(1);
-  expect(authors.filter(event => event.command === 'goal' && event.op === 'create')).toHaveLength(1);
-  expect(authors.find(event => event.command === 'goal' && event.op === 'create')?.objective?.startsWith('/skill:')).toBe(false);
+  expect(authors.filter(event => event.command === 'goal').map(event => event.op)).toEqual(human ? ['create', 'pause'] : []);
   for (const spawn of authors.filter(event => event.event === 'spawn')) {
     const commands = authors.filter(event => event.pid === spawn.pid && event.event === 'command');
     expect(commands.findIndex(event => event.command === 'get_available_commands')).toBeLessThan(commands.findIndex(event => event.command === 'set_host_tools'));
@@ -673,7 +672,7 @@ test('review findings resume exactly original author session, invalidate reports
     expect(run.status).toBe('done'); expect(run.lifecycle?.corrections).toBe(1);
     expect(run.lifecycle?.reviews.map(review => review.verdict)).toEqual(['changes_required', 'pass']);
     expect(run.lifecycle?.authorTokens).toBe(22); expect(run.lifecycle?.reviewerTokens).toBe(14);
-    const events = (await readFile(`${h.config}.events`, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    const events = await protocolEvents(h);
     const authors = events.filter(event => event.event === 'spawn' && !event.reviewer);
     expect(authors).toHaveLength(2); expect(authors[0].sessionId).toBe(authors[1].sessionId); expect(authors[1].resumed).toBe(true);
     expect(run.verification).toHaveLength(1);
@@ -686,30 +685,41 @@ test('review findings resume exactly original author session, invalidate reports
     expect(recovery?.originalVerification[0]?.id).not.toBe(run.verification?.[0]?.id);
     expect(recovery?.hostVerificationId).toBe(run.lifecycle?.verification[1]?.id);
     expect(recovery?.reviewSessionId).toBe(run.lifecycle?.reviews[1]?.sessionId);
-    expectNativeAuthorLifecycle(await protocolEvents(h), 2);
+    expectNativeAuthorLifecycle(events, 2);
+    const correction = events.filter(event => event.event === 'prompt' && !event.reviewer)[1]?.message;
+    expect(correction).toContain('Improve proof implementation and repeat the original checks.');
+    expect(events.filter(event => event.event === 'spawn' || event.event === 'exit').map(event => `${event.reviewer ? 'reviewer' : 'author'} ${event.event}`)).toEqual([
+      'author spawn', 'author exit', 'reviewer spawn', 'reviewer exit',
+      'author spawn', 'author exit', 'reviewer spawn', 'reviewer exit',
+    ]);
   });
 }, 30000);
 
-test('a correction after the author completed its OMP 19.1 goal starts a fresh goal in the same session', async () => {
-  await fixture('findings', async h => {
-    await h.start(); const run = await terminal(h);
-    expect(run.status).toBe('done'); expect(run.lifecycle?.corrections).toBe(1);
+test('an autonomous worker that settles without a result gets one reminder, then fails without a review', async () => {
+  await fixture('no-result', async h => {
+    await h.start();
+    const run = await terminal(h);
+    expect(run.status).toBe('failed');
+    expect(run.error).toContain('backlog_result submission after one reminder');
+    expect(run.pid).toBeNull();
     const events = await protocolEvents(h);
-    const authors = events.filter(event => !event.reviewer);
-    const spawns = authors.filter(event => event.event === 'spawn');
-    expect(spawns).toHaveLength(2); expect(spawns[1].resumed).toBe(true);
-    const resumedGoal = authors.filter(event => event.pid === spawns[1].pid && event.command === 'goal').map(event => event.op);
-    expect(resumedGoal.slice(0, 2)).toEqual(['pause', 'create']);
-  }, { goalCompletes: true });
+    const prompts = events.filter(event => event.event === 'prompt');
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]?.message).toContain('You stopped without submitting backlog_result');
+    expect(events.some(event => event.reviewer || event.command === 'goal')).toBe(false);
+  }, { engineeringMode: 'standard' });
 }, 30000);
 
-test('a correction report that omits a file from the first attempt stops before publication and names the file', async () => {
+test('a correction can omit an unchanged file from the first candidate and still publish the full reviewed change', async () => {
   await fixture('findings', async h => {
     const head = await git(h.repo.path, 'rev-parse', 'HEAD');
     await h.start(); const run = await terminal(h);
-    expect(run.status).toBe('failed');
-    expect(run.lifecycle?.exception).toBe('Changed paths do not exactly match the author manifest (changed but not reported: extra.txt)');
-    expect(await git(h.repo.path, 'rev-parse', 'HEAD')).toBe(head);
+    expect(run.status).toBe('done');
+    expect(run.lifecycle?.verification.map(check => check.outcome)).toEqual(['passed', 'passed']);
+    expect(run.lifecycle?.verification[1]?.candidateTree).not.toBe(run.lifecycle?.verification[0]?.candidateTree);
+    expect(run.lifecycle?.reviews.map(review => review.verdict)).toEqual(['changes_required', 'pass']);
+    expect(await git(h.repo.path, 'diff', '--name-only', head, 'HEAD')).toBe('extra.txt\nproof.txt');
+    expect(await git(h.repo.path, 'show', 'HEAD:extra.txt')).toBe('first attempt');
   }, { forgetFirstAttemptFile: true });
 }, 30000);
 
@@ -744,7 +754,7 @@ test('completion policy is independent of approved start mode and human default 
   await fixture('pass', async h => {
     await h.start(); const run = await terminal(h);
     expect(run.status).toBe('needs_review'); expect(run.lifecycle).toBeUndefined();
-    expectNativeAuthorLifecycle(await protocolEvents(h), 1);
+    expectNativeAuthorLifecycle(await protocolEvents(h), 1, true);
     await h.runtime!.reconcile();
     expect(h.store.list('runs')).toHaveLength(1);
     expect(h.store.get('tickets', `${h.repo.id}/T002`)?.runId).toBeNull();
@@ -979,7 +989,8 @@ test('a native-routed malicious author cannot claim Done or self-review past hos
     const head = await git(h.repo.path, 'rev-parse', 'HEAD');
     await h.start();
     const run = await until(() => h.store.list('runs').find(value => value.dialog?.id === 'bypass-held'));
-    const events = await protocolEvents(h);
+    // Goal-free authors act on the prompt immediately; let the host finish its router observation first.
+    const events = await until(async () => { const all = await protocolEvents(h); return all.filter(event => !event.reviewer && event.command === 'get_messages').length >= 2 && all; });
     expectNativeAuthorLifecycle(events, 1);
     expect(events.filter(event => event.event === 'bypass-result').map(event => ({ id: event.id, rejected: event.rejected }))).toEqual([{ id: 'bypass-done', rejected: true }, { id: 'bypass-review', rejected: true }]);
     expect(run.status).toBe('running'); expect(run.lifecycle?.phase).toBe('implementing');
@@ -1045,3 +1056,89 @@ test('dependent execution starts only after prerequisite host verification, inde
     } finally { unsubscribe(); }
   }, { dependent: true });
 }, 30_000);
+
+test('an author report that omits a changed file is bounced to the live author to fix instead of failing the run', async () => {
+  await fixture('pass', async h => {
+    await h.start(); const run = await terminal(h);
+    expect(run.status).toBe('done');
+    expect(run.lifecycle?.corrections).toBe(0);
+    expect(run.lifecycle?.authorFiles).toEqual(['proof.txt']);
+    const events = await protocolEvents(h);
+    const rejected = events.filter(event => event.event === 'host-rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.message).toContain('changed but not reported: proof.txt');
+    expect(events.filter(event => event.event === 'spawn' && !event.reviewer)).toHaveLength(1);
+  }, { misreportOnce: true });
+}, 30000);
+
+test('an autonomous worker that forgets its report once is reminded in the same session and completes', async () => {
+  await fixture('no-result-once', async h => {
+    await h.start(); const run = await terminal(h);
+    expect(run.status).toBe('done');
+    expect(run.lifecycle?.corrections).toBe(0);
+    const events = await protocolEvents(h);
+    expect(events.filter(event => event.event === 'spawn' && !event.reviewer)).toHaveLength(1);
+    expect(events.filter(event => event.event === 'prompt' && !event.reviewer)).toHaveLength(2);
+  }, { engineeringMode: 'standard' });
+}, 30000);
+
+async function cancelWithLeftovers(h: Harness) {
+  await h.start();
+  const held = await until(() => h.store.list('runs').find(run => run.lifecycle?.phase === 'implementing' && run.pid !== null && run.sessionId !== null));
+  await until(async () => await readFile(join(h.repo.path, 'proof.txt'), 'utf8') === 'partial');
+  await writeFile(join(h.repo.path, 'extra.txt'), 'first attempt\n'); // stands in for another author edit
+  await h.runtime!.control(held.id, 'cancel');
+  const failed = h.store.get('runs', held.id)!;
+  expect(failed.status).toBe('interrupted');
+  expect(failed.lifecycle?.leftover?.files).toEqual(['extra.txt', 'proof.txt']);
+  // Same effect as the dashboard Retry on the ticket whose run left the gate.
+  const config = JSON.parse(await readFile(h.config, 'utf8')) as Record<string, unknown>;
+  await writeFile(h.config, JSON.stringify({ ...config, holdAuthor: false }));
+  const repo = h.store.get('repos', h.repo.id)!;
+  expect(repo.handoff?.runId).toBe(held.id);
+  h.store.save('repos', { ...repo, handoff: { ...repo.handoff!, continueTicketId: 'T001' } });
+  const ticket = h.store.get('tickets', `${h.repo.id}/T001`)!;
+  h.store.save('tickets', { ...ticket, status: 'ready', approvedRevision: ticket.revision });
+  return failed;
+}
+
+test('autonomous Retry continues on its own untouched leftovers and reviews and publishes the whole change', async () => {
+  await fixture('pass', async h => {
+    const head = await git(h.repo.path, 'rev-parse', 'HEAD');
+    const failed = await cancelWithLeftovers(h);
+    await h.runtime!.reconcile();
+    const run = await until(() => h.store.list('runs').find(value => value.id !== failed.id && ['done', 'failed', 'blocked', 'interrupted'].includes(value.status)));
+    expect(run.status).toBe('done');
+    expect(run.lifecycle?.baseline.tree).toBe(failed.lifecycle?.baseline.tree);
+    expect(run.lifecycle?.authorFiles).toEqual(['extra.txt', 'proof.txt']);
+    expect(run.lifecycle?.reviews.map(review => review.verdict)).toEqual(['pass']);
+    expect(await git(h.repo.path, 'diff', '--name-only', head, 'HEAD')).toBe('extra.txt\nproof.txt');
+    expect(h.store.get('repos', h.repo.id)?.handoff).toBeUndefined();
+  }, { holdAuthor: true });
+}, 30000);
+
+test('autonomous Retry refuses to continue when leftovers changed after the failed run', async () => {
+  await fixture('pass', async h => {
+    const failed = await cancelWithLeftovers(h);
+    await writeFile(join(h.repo.path, 'extra.txt'), 'edited by someone else\n');
+    await h.runtime!.reconcile();
+    await until(() => h.store.get('repos', h.repo.id)?.handoff?.reason.includes('files changed after the failed run stopped'));
+    const repo = h.store.get('repos', h.repo.id)!;
+    expect(repo.handoff?.continueTicketId).toBeUndefined();
+    expect(repo.handoff?.runId).toBe(failed.id);
+    expect(h.store.list('runs')).toHaveLength(1);
+    expect(h.store.get('tickets', `${h.repo.id}/T001`)?.status).toBe('ready');
+  }, { holdAuthor: true });
+}, 30000);
+
+test('autonomous Retry refuses to continue when the branch moved after the failed run', async () => {
+  await fixture('pass', async h => {
+    await cancelWithLeftovers(h);
+    await writeFile(join(h.repo.path, 'other.txt'), 'unrelated\n');
+    await git(h.repo.path, 'add', 'other.txt'); await git(h.repo.path, 'commit', '-m', 'Unrelated operator commit');
+    await h.runtime!.reconcile();
+    await until(() => h.store.get('repos', h.repo.id)?.handoff?.reason.includes('Baseline branch or index changed since the failed run'));
+    expect(h.store.get('repos', h.repo.id)?.handoff?.continueTicketId).toBeUndefined();
+    expect(h.store.list('runs')).toHaveLength(1);
+  }, { holdAuthor: true });
+}, 30000);

@@ -71,7 +71,8 @@ describe('requirements and filesystem boundaries', () => {
     expect(eligible(store, continuing, own)).toBe(true);
     expect(eligible(store, continuing, other)).toBe(false);
     expect(eligible(store, { ...continuing, mode: 'paused' }, own)).toBe(false);
-    expect(eligible(store, { ...continuing, completion: { mode: 'autonomous' } as Repo['completion'] }, own)).toBe(false);
+    // Autonomous Retry may continue too; the runtime still verifies the leftovers are untouched before claiming.
+    expect(eligible(store, { ...continuing, completion: { mode: 'autonomous' } as Repo['completion'] }, own)).toBe(true);
     expect(eligible(store, continuing, { ...own, creationHold: true })).toBe(false);
   });
   test('unreferenced uploads and empty purpose labels can be saved but cannot run or retain approval', async () => {

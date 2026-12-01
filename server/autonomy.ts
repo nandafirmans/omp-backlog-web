@@ -72,22 +72,37 @@ async function tree(store: Store, repo: Repo, review: WorkspaceCapture) {
 }
 async function candidate(store: Store, repo: Repo): Promise<Candidate> {
   const review = await inspect(store, repo);
-  const value = { head: review.head, ref: review.ref, tree: await tree(store, repo, review), indexHash: digest(await w.indexBytes(review.index)), fingerprint: review.fingerprint, files: review.entries.map(entry => entry.path).sort(), captured: Date.now() };
+  const value = { head: review.head, ref: review.ref, tree: await tree(store, repo, review), indexHash: digest(await w.indexBytes(review.index)), stagedHash: digest(await w.checked(repo, ['ls-files', '--stage', '-z'])), fingerprint: review.fingerprint, files: review.entries.map(entry => entry.path).sort(), captured: Date.now() };
   if ((await inspect(store, repo)).fingerprint !== value.fingerprint) reject('Workspace changed during capture');
   return value;
+}
+// Compare staged entries, not index bytes: a plain `git status` rewrites the index stat cache without staging anything.
+// Candidates persisted before stagedHash existed fall back to the raw bytes.
+function sameStaging(a: Candidate, b: Candidate) {
+  return a.stagedHash && b.stagedHash ? a.stagedHash === b.stagedHash : a.indexHash === b.indexHash;
 }
 export async function captureBaseline(store: Store, repo: Repo): Promise<Candidate> {
   const value = await candidate(store, repo);
   if (value.files.length || value.tree !== (await w.checked(repo, ['rev-parse', `${value.head}^{tree}`])).trim()) reject('Autonomous work requires a clean baseline');
   return value;
 }
-export async function captureCandidate(store: Store, repo: Repo, baseline: Candidate, ownedFiles?: string[]): Promise<Candidate> {
+/** Fingerprint of the files an unpublished run left behind, still on its original baseline. */
+export async function captureLeftover(store: Store, repo: Repo, baseline: Candidate): Promise<Candidate> {
   const value = await candidate(store, repo);
-  if (value.head !== baseline.head || value.ref !== baseline.ref || value.indexHash !== baseline.indexHash) reject('Baseline branch or index changed');
-  if (!ownedFiles || new Set(ownedFiles).size !== ownedFiles.length || ownedFiles.some(path => !w.safeName(path)) || JSON.stringify([...ownedFiles].sort()) !== JSON.stringify(value.files)) {
-    // Name the mismatch so the operator (and a later attempt) can see which side is wrong.
-    const unreported = value.files.filter(path => !ownedFiles?.includes(path));
-    const unchanged = (ownedFiles ?? []).filter(path => !value.files.includes(path));
+  if (value.head !== baseline.head || value.ref !== baseline.ref || !sameStaging(value, baseline)) reject('Baseline branch or index changed since the failed run');
+  return value;
+}
+export async function captureCandidate(store: Store, repo: Repo, baseline: Candidate, ownedFiles?: string[], previous?: Candidate): Promise<Candidate> {
+  const value = await candidate(store, repo);
+  if (value.head !== baseline.head || value.ref !== baseline.ref || !sameStaging(value, baseline)) reject('Baseline branch or index changed');
+  const reported = new Set(ownedFiles);
+  let unreported = value.files.filter(path => !reported.has(path));
+  if (previous && unreported.some(path => previous.files.includes(path))) {
+    const changedSincePrevious = new Set(previous.tree === value.tree ? [] : (await w.checked(repo, ['diff-tree', '-r', '--no-renames', '--name-only', '-z', previous.tree, value.tree])).split('\0'));
+    unreported = unreported.filter(path => !previous.files.includes(path) || changedSincePrevious.has(path));
+  }
+  const unchanged = ownedFiles?.filter(path => !value.files.includes(path)) ?? [];
+  if (!ownedFiles || reported.size !== ownedFiles.length || ownedFiles.some(path => !w.safeName(path)) || unreported.length || unchanged.length) {
     const detail = [unreported.length && `changed but not reported: ${unreported.join(', ')}`, unchanged.length && `reported but unchanged: ${unchanged.join(', ')}`].filter(Boolean).join('; ');
     reject(`Changed paths do not exactly match the author manifest${detail ? ` (${detail})` : ''}`);
   }
@@ -232,7 +247,7 @@ function approved(store: Store, repo: Repo, run: Run) {
   const life = policy(store, repo, run), value = life.candidate;
   if (life.verification.length <= (life.verificationFloor ?? 0) || life.reviews.length <= (life.reviewFloor ?? 0)) reject('Fresh post-invalidation host verification and independent review required');
   if (!value || life.verification.at(-1)?.outcome !== 'passed' || life.verification.at(-1)?.candidateTree !== value.tree || life.verification.at(-1)?.recipeHash !== life.recipeHash || life.reviews.at(-1)?.verdict !== 'pass' || life.reviews.at(-1)?.candidateTree !== value.tree || !life.reviews.at(-1)?.sessionId || life.reviews.at(-1)?.sessionId === life.authorSessionId) reject('Exact candidate requires host verification and independent review');
-  if (value.head !== life.baseline.head || value.ref !== life.baseline.ref || value.indexHash !== life.baseline.indexHash || JSON.stringify([...(life.authorFiles ?? [])].sort()) !== JSON.stringify(value.files)) reject('Candidate no longer matches admitted baseline or author manifest');
+  if (value.head !== life.baseline.head || value.ref !== life.baseline.ref || !sameStaging(value, life.baseline) || JSON.stringify([...(life.authorFiles ?? [])].sort()) !== JSON.stringify(value.files)) reject('Candidate no longer matches admitted baseline or author manifest');
   return life;
 }
 async function indexPath(repo: Repo) { return (await w.checked(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).trim(); }
