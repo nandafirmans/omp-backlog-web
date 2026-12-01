@@ -5,7 +5,8 @@ import { CircleIcon, ColumnsIcon, HandPalmIcon, DotsSixVerticalIcon, DotsThreeIc
 import { Link, useNavigate } from 'react-router';
 import type { Repo, Snapshot, Ticket } from '../server/contracts';
 import { isClaimed } from '../server/contracts';
-import type { RequestApi } from './Workspace';
+import type { RequestApi } from './lib/http';
+import { ticketsApi } from './lib/api';
 import { boardGroups, canMoveTicket, dependentClosure, dropBefore, edgeScroll, groupFor, insertionOrder, sameBoardRevision, transitionFor } from './ticketBoard.ts';
 import './TicketBoard.css';
 import { requestReviewFeedback } from './reviewFeedback';
@@ -177,7 +178,7 @@ export default function TicketBoard({ repo, tickets, snapshot, selectedId, busy,
       const success = await execute(action === 'reorder' ? `${current.id} queue position saved.` : action === 'unapprove' ? `${current.id} moved back to Draft and held. Approve it to queue it again.` : `${current.id}: ${action === 'done' ? 'reviewed revision marked Done' : 'Ready requested; execution permissions still apply'}.`, async () => {
         const latestTicket = latest.current.tickets.find(ticket => ticket.id === source.id);
         if (!sameBoardRevision(latestTicket, source) || !latestTicket || !canMoveTicket(latestTicket) || lifecycleOwnsCompletion(latest.current.snapshot.runs.find(run => run.id === latestTicket.runId))) throw new Error('Ticket or autonomous completion changed during confirmation. Review the current run and try again.');
-        await api(`/api/tickets/${encode(repo.id)}/${encode(current.id)}/action`, { method: 'POST', body: JSON.stringify({ action, revision: current.revision, executionVersion: current.executionVersion ?? null, ...(order !== null ? { order } : {}), ...(feedback ? { feedback } : {}) }) });
+        await ticketsApi.action(api, repo.id, current.id, { action, revision: current.revision, executionVersion: current.executionVersion ?? null, ...(order !== null ? { order } : {}), ...(feedback ? { feedback } : {}) });
       });
       if (!success) setAnnouncement(`${current.id} move was not confirmed saved. Review the error and current board before retrying.`);
     } finally {
@@ -213,7 +214,7 @@ export default function TicketBoard({ repo, tickets, snapshot, selectedId, busy,
       });
       if (!confirmed) { setAnnouncement(`${source.id} unchanged; nothing deleted.`); return; }
       await execute(`Deleted ${doomed.map(ticket => ticket.id).join(', ')}.`, async () => {
-        await api(`/api/repos/${encode(repo.id)}/tickets/${encode(source.id)}`, { method: 'DELETE', body: JSON.stringify({ ids }) });
+        await ticketsApi.remove(api, repo.id, source.id, ids);
       });
     } finally {
       locked.current = false;

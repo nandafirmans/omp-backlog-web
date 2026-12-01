@@ -2,10 +2,10 @@ import { ArrowClockwiseIcon, BrainIcon, CoinsIcon, CpuIcon, FloppyDiskIcon, Gear
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, InputNumber, Modal, Select, Tooltip } from 'antd';
 import type { ExecutionOverrides, Settings, Ticket } from '../server/contracts';
-import type { RequestApi } from './Workspace';
+import type { RequestApi } from './lib/http';
+import { executionModels, ticketsApi, type ExecutionModels } from './lib/api';
 import ModelPicker from './ModelPicker';
 
-interface Models { models: { provider: string; id: string; name: string }[]; model: string; thinkingLevels: string[] }
 interface Props { ticket: Ticket; settings: Settings; api: RequestApi; disabled: boolean; onDirtyChange: (dirty: boolean) => void; execute: (notice: string, work: () => Promise<void>) => Promise<boolean> }
 const inherit = '__workspace__';
 const different = (a: ExecutionOverrides, b: ExecutionOverrides) => a.engineeringMode !== b.engineeringMode || a.model !== b.model || a.thinking !== b.thinking || a.tokenBudget !== b.tokenBudget;
@@ -13,7 +13,7 @@ const different = (a: ExecutionOverrides, b: ExecutionOverrides) => a.engineerin
 export default function TicketExecution({ ticket, settings, api, disabled, onDirtyChange, execute }: Props) {
   const [base, setBase] = useState({ execution: ticket.execution ?? {}, version: ticket.executionVersion ?? null, revision: ticket.revision });
   const [draft, setDraft] = useState<ExecutionOverrides>(ticket.execution ?? {});
-  const [discovery, setDiscovery] = useState<(Models & { executable: string; requested: string })>();
+  const [discovery, setDiscovery] = useState<(ExecutionModels & { executable: string; requested: string })>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -36,7 +36,7 @@ export default function TicketExecution({ ticket, settings, api, disabled, onDir
     const request = ++sequence.current;
     setLoading(true); setError('');
     try {
-      const result = await api<Models>('/api/settings/models', { method: 'POST', body: JSON.stringify({ executable: settings.executable, model }) });
+      const result = await executionModels(api, settings.executable, model);
       if (request === sequence.current) setDiscovery({ ...result, executable: settings.executable, requested: model });
     } catch (cause) { if (request === sequence.current) setError(cause instanceof Error ? cause.message : 'Model discovery failed'); }
     finally { if (request === sequence.current) setLoading(false); }
@@ -53,7 +53,7 @@ export default function TicketExecution({ ticket, settings, api, disabled, onDir
     setLoadError('');
     await execute('Ticket execution settings saved. No retry requested.', async () => {
       try {
-        const saved = await api<Ticket>(`/api/tickets/${encodeURIComponent(ticket.repoId)}/${encodeURIComponent(ticket.id)}/execution`, { method: 'PATCH', body: JSON.stringify({ revision: base.revision, version: base.version, execution: submitted }) });
+        const saved = await ticketsApi.setExecution(api, ticket.repoId, ticket.id, { revision: base.revision, version: base.version, execution: submitted });
         setBase({ execution: saved.execution ?? {}, version: saved.executionVersion ?? null, revision: saved.revision });
         setDraft(saved.execution ?? {});
       } catch (cause) { setLoadError(cause instanceof Error ? cause.message : 'Save was not confirmed'); throw cause; }
@@ -82,7 +82,7 @@ export default function TicketExecution({ ticket, settings, api, disabled, onDir
     {(stale || loadError) && <div className="error-banner" role="alert"><p>{loadError || 'Ticket revision or execution settings changed.'} Your selections are preserved. Copy them before loading the current settings.</p><Button icon={<ArrowClockwiseIcon size={16} aria-hidden="true" />} disabled={disabled} onClick={async () => {
       if (dirty && !await modal.confirm({ title: 'Replace unsaved execution settings?', okText: 'Load current settings', cancelText: 'Keep editing' })) return;
       await execute('Current ticket settings loaded.', async () => {
-        const current = await api<Ticket>(`/api/repos/${encodeURIComponent(ticket.repoId)}/tickets/${encodeURIComponent(ticket.id)}`);
+        const current = await ticketsApi.get(api, ticket.repoId, ticket.id);
         if (current.removed) throw new Error('Ticket unavailable');
         setBase({ execution: current.execution ?? {}, version: current.executionVersion ?? null, revision: current.revision }); setDraft(current.execution ?? {}); setLoadError('');
       });

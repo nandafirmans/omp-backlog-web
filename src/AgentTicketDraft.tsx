@@ -9,7 +9,7 @@ import type { DraftContext, DraftPreparation, DraftSnapshot } from '../server/dr
 import type { UploadAttachments } from './attachments';
 import ChatCodeBlock from './ChatCodeBlock';
 import MarkdownEditor from './MarkdownEditor';
-import type { RequestApi } from './Workspace';
+import { jsonRequest, type RequestApi } from './lib/http';
 import { acceptedComposerText, mergeWorkspaceRuntime } from './agentWorkspaceState';
 import { clearPendingTurn, pendingAgentTurn, pendingTurnBody, readPendingTurn, storePendingTurn, type PendingAgentTurn } from './pendingAgentTurn';
 import ModelPicker from './ModelPicker';
@@ -28,7 +28,7 @@ interface Props {
   disabled?: boolean;
 }
 
-const json = (body: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(body) });
+const json = (body: unknown, method = 'POST') => jsonRequest(method, body);
 const clarificationPrefix = 'Clarification for ticket creation from assistant response';
 const clarificationSuffix = '\n\nApply my answers (';
 const legacyExtractionPrefix = 'Generate scoped task proposals from our saved discussion';

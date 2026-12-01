@@ -24,15 +24,15 @@ import BudgetRetry, { budgetExhausted } from './BudgetRetry';
 import CompletionPolicy from './CompletionPolicy';
 import LifecycleProgress from './LifecycleProgress';
 import { lifecycleLabels, lifecycleOwnsCompletion } from './lifecyclePresentation';
-import { errorMessage, hasStatus } from '../server/errors';
+import { errorMessage } from '../server/errors';
+import { jsonRequest, type RequestApi } from './lib/http';
+import { executionModels, reconcileWorkspace, runsApi, ticketsApi, type ExecutionModels } from './lib/api';
 
 const RichMarkdownEditor = lazy(() => import('./RichMarkdownEditor'));
 
-export type RequestApi = <T>(path: string, init?: RequestInit) => Promise<T>;
 type Execute = (name: string, work: () => Promise<void>) => Promise<boolean>;
 interface Props { snapshot: Snapshot; api: RequestApi; refresh: () => Promise<void>; onError: (message: string) => void }
 const encode = encodeURIComponent;
-const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 const modes: Record<Mode, string> = { paused: 'Paused', approved: 'Approved tickets only', automatic: 'Automatic' };
 const modeIcons = { paused: PauseIcon, approved: ShieldCheckIcon, automatic: LightningIcon };
 const modeOptions = (Object.entries(modes) as [Mode, string][]).map(([value, text]) => {
@@ -98,12 +98,12 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
       okButtonProps: { icon: <LightningIcon size={16} aria-hidden="true" /> },
       cancelButtonProps: { icon: <XIcon size={16} aria-hidden="true" /> },
     })) return;
-    await execute('Repository permission saved.', async () => { await api(`/api/repos/${encode(repo.id)}`, json('PATCH', { mode })); });
+    await execute('Repository permission saved.', async () => { await api(`/api/repos/${encode(repo.id)}`, jsonRequest('PATCH', { mode })); });
   }
 
   const scheduler = <div className={`execution-strip${snapshot.settings.paused ? ' scheduler-paused' : ''}`} aria-label="Scheduler">
     <div><strong>{snapshot.settings.paused ? <PauseIcon size={16} aria-hidden="true" /> : <PlayIcon size={16} aria-hidden="true" />}Scheduler: {snapshot.settings.paused ? 'new starts paused' : 'following project permissions'}</strong><small>{claimedRuns.length}/{snapshot.settings.maxConcurrentTickets} slots in use · one run per project<Tooltip title="Slots include paused and stopping runs. Pausing new starts lets current runs continue."><Button type="text" size="small" aria-label="About scheduler slots" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip>{claimedRuns.length > snapshot.settings.maxConcurrentTickets && <span className="warning-text"> · Over capacity; no new starts until a slot frees</span>}</small></div>
-    <Button icon={snapshot.settings.paused ? <PlayIcon size={16} aria-hidden="true" /> : <PauseIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute(snapshot.settings.paused ? 'New starts enabled.' : 'All new starts paused. Current runs continue.', async () => { await api('/api/settings', json('PATCH', { paused: !snapshot.settings.paused })); })}>{snapshot.settings.paused ? 'Allow new starts' : 'Pause all new starts'}</Button>
+    <Button icon={snapshot.settings.paused ? <PlayIcon size={16} aria-hidden="true" /> : <PauseIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute(snapshot.settings.paused ? 'New starts enabled.' : 'All new starts paused. Current runs continue.', async () => { await api('/api/settings', jsonRequest('PATCH', { paused: !snapshot.settings.paused })); })}>{snapshot.settings.paused ? 'Allow new starts' : 'Pause all new starts'}</Button>
   </div>;
 
   return <>
@@ -148,7 +148,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
           <div className="workspace-handoff-message"><h2>New starts blocked</h2><p>{repo.handoff.files.length ? `Review workspace changes before the next ticket · ${repo.handoff.files.length} recorded ${repo.handoff.files.length === 1 ? 'path' : 'paths'}.` : 'Workspace inspection needs operator review before the next ticket.'}</p><p className="workspace-handoff-next">{handoffNextSteps(repo.handoff, tickets)}</p></div>
           <div className="toolbar workspace-handoff-actions"><Button href={`/projects/${encode(repo.id)}/review`} icon={<GitCommitIcon size={16} aria-hidden="true" />} onClick={openReview}>Review &amp; commit</Button><Button disabled={busy || snapshot.runs.some(run => run.repoId === repo.id && isClaimed(run.status))} onClick={async () => {
             if (!await modal.confirm({ title: 'Recheck reconciled workspace?', content: 'This only inspects Git status. A clean result releases this project gate; eligible tickets may start under existing permissions. Dirty or unavailable Git remains blocked. No files will be changed.', okText: 'Recheck workspace', cancelText: 'Keep blocked' })) return;
-            await execute('Workspace reconciled. Existing execution permissions still apply.', async () => { await api(`/api/repos/${encode(repo.id)}/reconcile-workspace`, json('POST', { handoffId: repo.handoff!.id })); });
+            await execute('Workspace reconciled. Existing execution permissions still apply.', async () => { await reconcileWorkspace(api, repo.id, repo.handoff!.id); });
           }}>Recheck workspace</Button></div>
         </div>
         <details className="workspace-handoff-details" key={repo.handoff.id}>
@@ -174,9 +174,9 @@ function RunControls({ run, api, execute, busy }: { run: RunSummary; api: Reques
   const [modal, modalContext] = Modal.useModal();
   async function cancel() {
     if (!await modal.confirm({ title: `Cancel run ${run.ticketId}?`, autoFocusButton: 'cancel', okText: 'Cancel selected run', okButtonProps: { danger: true }, cancelText: 'Keep run', content: 'This stops only the selected run. Partial work remains in its project; completed actions are not rolled back. Other runs and new-start permissions are unchanged.' })) return;
-    await execute('Cancellation requested for selected run. Partial work remains; no rollback.', async () => { await api(`/api/runs/${encode(run.id)}/control`, json('POST', { action: 'cancel' })); });
+    await execute('Cancellation requested for selected run. Partial work remains; no rollback.', async () => { await runsApi.control(api, run.id, 'cancel'); });
   }
-  return <>{modalContext}{run.status === 'running' && <Button icon={<PauseIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute('Pause requested. Wait for the selected run to stop.', async () => { await api(`/api/runs/${encode(run.id)}/control`, json('POST', { action: 'pause' })); })}>Pause run</Button>}{run.status === 'running' && <Tooltip title={run.progress?.compaction?.active ? 'Compaction in progress' : 'OMP pauses the current turn, summarizes the context, then the agent keeps going'}><Button icon={<ArrowsInIcon size={16} aria-hidden="true" />} disabled={busy || !!run.dialog || !!run.progress?.compaction?.active} onClick={() => void execute('Compaction requested. The agent continues after OMP compacts its context.', async () => { await api(`/api/runs/${encode(run.id)}/control`, json('POST', { action: 'compact' })); })}>{run.progress?.compaction?.active ? 'Compacting…' : 'Compact now'}</Button></Tooltip>}{run.status === 'paused' && <Button icon={<PlayIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute('Explicit run resume requested.', async () => { await api(`/api/runs/${encode(run.id)}/control`, json('POST', { action: 'resume' })); })}>Resume run</Button>}{['running', 'paused'].includes(run.status) && <Button danger icon={<XIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void cancel()}>Cancel run</Button>}</>;
+  return <>{modalContext}{run.status === 'running' && <Button icon={<PauseIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute('Pause requested. Wait for the selected run to stop.', async () => { await runsApi.control(api, run.id, 'pause'); })}>Pause run</Button>}{run.status === 'running' && <Tooltip title={run.progress?.compaction?.active ? 'Compaction in progress' : 'OMP pauses the current turn, summarizes the context, then the agent keeps going'}><Button icon={<ArrowsInIcon size={16} aria-hidden="true" />} disabled={busy || !!run.dialog || !!run.progress?.compaction?.active} onClick={() => void execute('Compaction requested. The agent continues after OMP compacts its context.', async () => { await runsApi.control(api, run.id, 'compact'); })}>{run.progress?.compaction?.active ? 'Compacting…' : 'Compact now'}</Button></Tooltip>}{run.status === 'paused' && <Button icon={<PlayIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute('Explicit run resume requested.', async () => { await runsApi.control(api, run.id, 'resume'); })}>Resume run</Button>}{['running', 'paused'].includes(run.status) && <Button danger icon={<XIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void cancel()}>Cancel run</Button>}</>;
 }
 
 interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated: (id: string) => void; onRun: (id: string) => void; assisted?: boolean }
@@ -265,7 +265,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
   }
 
   async function recoverUpload(file: StagedAttachment, before: Ticket): Promise<Ticket | undefined> {
-    const current = await api<Ticket>(`/api/repos/${encode(repo.id)}/tickets/${encode(before.id)}`).catch(cause => { if (hasStatus(cause, 404)) return undefined; throw cause; });
+    const current = await ticketsApi.find(api, repo.id, before.id);
     const alreadyKnown = before.attachments.some(value => value.name === file.name);
     if (!current || current.markdown !== before.markdown || current.attachments.length !== before.attachments.length + (alreadyKnown ? 0 : 1)) return;
     if (!before.attachments.every(old => current.attachments.some(value => value.name === old.name && value.hash === old.hash))) return;
@@ -295,7 +295,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
         data.set('revision', before.revision);
         let saved: Ticket;
         try {
-          saved = await api<Ticket>(`/api/repos/${encode(repo.id)}/tickets/${encode(before.id)}/attachments`, { method: 'POST', body: data });
+          saved = await ticketsApi.attach(api, repo.id, before.id, data);
         } catch (cause) {
           // A disconnected response may still have committed. Confirm its exact bytes before retrying.
           const recovered = await recoverUpload(file, before).catch(() => undefined);
@@ -356,23 +356,23 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
       try {
         if (!ticket && !serverTicket.current) {
           if (!createAttempt.current) {
-            const tickets = await api<Ticket[]>(`/api/repos/${encode(repo.id)}/tickets`);
+            const tickets = await ticketsApi.list(api, repo.id);
             createAttempt.current = { markdown: submitted, previousIds: new Set(tickets.map(value => value.id)) };
           } else {
-            const tickets = await api<Ticket[]>(`/api/repos/${encode(repo.id)}/tickets`);
+            const tickets = await ticketsApi.list(api, repo.id);
             const attempt = createAttempt.current;
             const created = tickets.find(value => !attempt.previousIds.has(value.id) && value.markdown === attempt.markdown);
             if (created) acceptRevision(created);
           }
           if (!serverTicket.current) {
-            const saved = await api<Ticket>(`/api/repos/${encode(repo.id)}/tickets`, json('POST', { markdown: createAttempt.current.markdown }));
+            const saved = await ticketsApi.create(api, repo.id, createAttempt.current.markdown);
             acceptRevision(saved);
           }
         }
         await flushUploads();
         const current = serverTicket.current!;
         const saved = ticket || current.markdown !== submitted
-          ? await api<Ticket>(`/api/repos/${encode(repo.id)}/tickets/${encode(current.id)}`, json('PUT', { markdown: submitted, revision: current.revision }))
+          ? await ticketsApi.update(api, repo.id, current.id, { markdown: submitted, revision: current.revision })
           : current;
         acceptRevision(saved);
         setDraft(value => value === submitted ? saved.markdown : value); setConflict('');
@@ -390,7 +390,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
     if (!identity) return;
     if (dirty && !await modal.confirm({ title: 'Replace unsaved draft?', content: 'Replace your unsaved editor contents with the current file? Copy or download your draft first.', okText: 'Load current version', cancelText: 'Keep draft', okButtonProps: { danger: true } })) return;
     await execute('Current revision loaded. Staged attachments preserved.', async () => {
-      const current = await api<Ticket>(`/api/repos/${encode(repo.id)}/tickets/${encode(identity.id)}`).catch(cause => { if (hasStatus(cause, 404)) return undefined; throw cause; });
+      const current = await ticketsApi.find(api, repo.id, identity.id);
       if (!current || current.removed) throw new Error('Ticket file is missing. Restore it before reconciling this draft.');
       setDraft(current.markdown);
       acceptRevision(current);
@@ -405,7 +405,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
     if (value === 'done' && !await modal.confirm({ title: 'Mark this revision Done?', content: 'Confirm every acceptance criterion has revision-bound evidence and any visual or subjective requirements have been reviewed.', okText: 'Mark revision Done', cancelText: 'Keep in review' })) return;
     const feedback = value === 'changes' ? await requestReviewFeedback(modal, <p>{ticket.id}: describe the missing behavior or evidence.</p>) : undefined;
     if (feedback === null) return;
-    await execute(value === 'done' ? 'Reviewed revision marked Done.' : `Ticket ${value} recorded.`, async () => { await api(`/api/tickets/${encode(ticket.repoId)}/${encode(ticket.id)}/action`, json('POST', { action: value, revision: ticket.revision, executionVersion: ticket.executionVersion ?? null, ...(order !== undefined ? { order } : {}), ...(feedback ? { feedback } : {}) })); });
+    await execute(value === 'done' ? 'Reviewed revision marked Done.' : `Ticket ${value} recorded.`, async () => { await ticketsApi.action(api, ticket.repoId, ticket.id, { action: value, revision: ticket.revision, executionVersion: ticket.executionVersion ?? null, ...(order !== undefined ? { order } : {}), ...(feedback ? { feedback } : {}) }); });
   }
 
 
@@ -512,7 +512,7 @@ function FolderPicker({ api, execute, busy, onClose, onRegistered }: { api: Requ
     if (!listing?.path || loading || browseError || busy) return;
     setError('');
     await execute('Repository registered paused.', async () => {
-      try { const repo = await api<Repo>('/api/repos', json('POST', { path: listing.path })); onRegistered(repo.id); }
+      try { const repo = await api<Repo>('/api/repos', jsonRequest('POST', { path: listing.path })); onRegistered(repo.id); }
       catch (cause) { setError(errorMessage(cause)); throw cause; }
     });
   }
@@ -523,12 +523,6 @@ function FolderPicker({ api, execute, busy, onClose, onRegistered }: { api: Requ
     <div className="folder-bar"><Tooltip title="Permitted roots"><Button aria-label="Permitted roots" icon={<HouseLineIcon size={16} aria-hidden="true" />} disabled={loading} onClick={() => void browse()} /></Tooltip><Tooltip title="Parent folder"><Button aria-label="Parent folder" icon={<ArrowUpIcon size={16} aria-hidden="true" />} disabled={loading || !listing?.parent} onClick={() => void browse(listing?.parent ?? '')} /></Tooltip><p className="path folder-path" title={listing?.path}>{listing?.path || 'Permitted roots'}</p></div>
     {loading ? <p role="status">Reading directories…</p> : <ul className="folder-list">{listing?.directories.map(path => <li key={path}><Button onClick={() => void browse(path)}><span className="meta-item"><FolderSimpleIcon size={16} aria-hidden="true" />{path.split('/').filter(Boolean).at(-1) || path}</span><CaretRightIcon size={16} aria-hidden="true" /></Button></li>)}{listing?.directories.length === 0 && <li className="muted">No child folders.</li>}</ul>}
   </Modal>;
-}
-
-interface ExecutionModels {
-  models: { provider: string; id: string; name: string }[];
-  model: string;
-  thinkingLevels: string[];
 }
 
 function SettingsPanel({ settings, api, execute, busy }: { settings: Settings; api: RequestApi; execute: Execute; busy: boolean }) {
@@ -546,7 +540,7 @@ function SettingsPanel({ settings, api, execute, busy }: { settings: Settings; a
     const next = ++sequence.current;
     setLoading(true); setError('');
     try {
-      const result = await api<ExecutionModels>('/api/settings/models', json('POST', { executable, model }));
+      const result = await executionModels(api, executable, model);
       if (next !== sequence.current) return;
       setDiscovery({ ...result, executable, requestedModel: model });
       if (resetIncompatible) setDraft(current => current.executable === executable && current.model === model && current.thinking && !result.thinkingLevels.includes(current.thinking) ? { ...current, thinking: '' } : current);
@@ -593,7 +587,7 @@ function SettingsPanel({ settings, api, execute, busy }: { settings: Settings; a
     if (!dirty || stale || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid) return;
     if (draft.tokenBudget === null && settings.tokenBudget !== null && !await modal.confirm({ title: 'Remove the workspace cumulative token limit?', autoFocusButton: 'cancel', okText: 'Save uncapped default', cancelText: 'Keep editing', content: <p>New attempts inheriting workspace settings will have no cumulative token cap. Usage and cost may keep growing until the run finishes or another stop condition applies. Ticket-specific caps still override this default. Existing runs keep their recorded limits. Native auto-compaction, the time limit, pause controls and human acceptance remain.</p> })) return;
     await execute('Settings saved. Existing runs are not restarted.', async () => {
-      const saved = await api<Settings>('/api/settings', json('PATCH', { engineeringMode: draft.engineeringMode ?? 'standard', executable: draft.executable, model: draft.model, thinking: draft.thinking ?? '', roots: roots.split('\n').map(value => value.trim()).filter(Boolean), timeLimitMinutes: draft.timeLimitMinutes, tokenBudget: draft.tokenBudget, maxConcurrentTickets: draft.maxConcurrentTickets }));
+      const saved = await api<Settings>('/api/settings', jsonRequest('PATCH', { engineeringMode: draft.engineeringMode ?? 'standard', executable: draft.executable, model: draft.model, thinking: draft.thinking ?? '', roots: roots.split('\n').map(value => value.trim()).filter(Boolean), timeLimitMinutes: draft.timeLimitMinutes, tokenBudget: draft.tokenBudget, maxConcurrentTickets: draft.maxConcurrentTickets }));
       setBase(saved); setDraft(saved); setRoots(saved.roots.join('\n'));
     });
   }
@@ -668,7 +662,7 @@ function RunPanel({ run, ticket, repo, api, execute, busy, onClose }: { run: Run
   const outputKey = isClaimed(run.status) ? run : JSON.stringify(run);
   useEffect(() => {
     let active = true;
-    api<Run>(`/api/runs/${encode(run.id)}`).then(
+    runsApi.get(api, run.id).then(
       value => { if (active) { setOutput({ transcript: value.transcript, conversation: value.conversation }); setOutputError(''); } },
       cause => { if (active) setOutputError(`Could not load run output: ${errorMessage(cause)}`); },
     );
@@ -762,7 +756,7 @@ function DialogForm({ dialog, runId, repoId, api, execute, busy }: { dialog: Dia
   const [value, setValue] = useState(typeof dialog.prefill === 'string' ? dialog.prefill : '');
   const method = dialog.method.replace(/^.*\./, '');
   const options = (dialog.options ?? []).filter((option): option is string => typeof option === 'string');
-  async function answer(response: Record<string, unknown>) { await execute('Answer sent to this dialog.', async () => { await api(`/api/runs/${encode(runId)}/answer`, json('POST', { id: dialog.id, ...response })); }); }
+  async function answer(response: Record<string, unknown>) { await execute('Answer sent to this dialog.', async () => { await runsApi.answer(api, runId, { id: dialog.id, ...response }); }); }
   return <section className="agent-dialog" aria-labelledby={headingId}><h3 id={headingId}><ChatCircleDotsIcon size={16} aria-hidden="true" />{dialog.title || 'Agent needs an answer'}</h3>{dialog.message && <pre className="dialog-message">{dialog.message}</pre>}{method === 'confirm' ? <div className="toolbar"><Button type="primary" className="primary" icon={<CheckCircleIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void answer({ confirmed: true })}>Allow</Button><Button icon={<XIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void answer({ confirmed: false })}>Decline</Button></div> : ['select', 'input', 'editor'].includes(method) ? <form onSubmit={event => { event.preventDefault(); if (value) void answer({ value }); }}>{method === 'editor' ? <MarkdownEditor label="Your answer" value={value} onChange={setValue} repoId={repoId} api={api} disabled={busy} /> : <label>{method === 'select' ? 'Choose a response' : 'Your answer'}{method === 'select' ? <Select aria-label="Choose a response" placeholder="Select an option" value={value || undefined} onChange={setValue} disabled={busy} options={options.map(option => ({ value: option, label: option }))} /> : <Input.TextArea required value={value} onChange={event => setValue(event.target.value)} rows={3} disabled={busy} />}</label>}<Button type="primary" htmlType="submit" className="primary" icon={<PaperPlaneRightIcon size={16} aria-hidden="true" />} disabled={busy || !value}>Send answer</Button></form> : method === 'form' && dialog.form ? <FormAnswer form={dialog.form} busy={busy} onSubmit={data => void answer({ data })} /> : <p className="warning-text">Unsupported interactive request ({dialog.method}). It cannot be silently approved. Cancel this request and review the run.</p>}<div className="agent-dialog-footer"><Button className="quiet" icon={<XIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void answer({ cancelled: true })}>Cancel request</Button><p className="muted">Nothing is approved unless you answer.</p></div></section>;
 }
 

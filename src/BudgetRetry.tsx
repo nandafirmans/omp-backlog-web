@@ -1,10 +1,10 @@
 import { ArrowCounterClockwiseIcon, CoinsIcon, XIcon } from '@phosphor-icons/react';
 import { Button, InputNumber, Modal } from 'antd';
 import type { RunSummary, Ticket } from '../server/contracts';
-import type { RequestApi } from './Workspace';
+import type { RequestApi } from './lib/http';
+import { ticketsApi } from './lib/api';
 
 export const budgetExhausted = (run: RunSummary) => run.status === 'failed' && !!run.error?.startsWith('Execution token budget exhausted');
-const encode = encodeURIComponent;
 const MAX_BUDGET = 10000000;
 
 interface Props { run: RunSummary; ticket: Ticket; api: RequestApi; execute: (notice: string, work: () => Promise<void>) => Promise<boolean>; busy: boolean }
@@ -34,9 +34,8 @@ export default function BudgetRetry({ run, ticket, api, execute, busy }: Props) 
     if (!ok || budget === null || !Number.isInteger(budget) || budget < 1 || budget > MAX_BUDGET) return;
     const tokenBudget = budget;
     await execute(`Budget set to ${tokenBudget.toLocaleString('en-US')}. Retry queued.`, async () => {
-      const path = `/api/tickets/${encode(ticket.repoId)}/${encode(ticket.id)}`;
-      const saved = await api<Ticket>(`${path}/execution`, { method: 'PATCH', body: JSON.stringify({ revision: ticket.revision, version: ticket.executionVersion ?? null, execution: { ...ticket.execution, tokenBudget } }) });
-      await api(`${path}/action`, { method: 'POST', body: JSON.stringify({ action: 'retry', revision: saved.revision, executionVersion: saved.executionVersion ?? null }) });
+      const saved = await ticketsApi.setExecution(api, ticket.repoId, ticket.id, { revision: ticket.revision, version: ticket.executionVersion ?? null, execution: { ...ticket.execution, tokenBudget } });
+      await ticketsApi.action(api, ticket.repoId, ticket.id, { action: 'retry', revision: saved.revision, executionVersion: saved.executionVersion ?? null });
     });
   }
 

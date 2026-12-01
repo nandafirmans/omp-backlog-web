@@ -2,8 +2,9 @@ import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, FloppyDiskIcon, WarningC
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'antd';
 import { Link } from 'react-router';
-import type { Repo, Run, RunSummary, Ticket } from '../server/contracts';
-import type { RequestApi } from './Workspace';
+import type { Repo, RunSummary, Ticket } from '../server/contracts';
+import type { RequestApi } from './lib/http';
+import { runsApi, ticketsApi } from './lib/api';
 import MarkdownEditor from './MarkdownEditor';
 import RecoveryHistory from './RecoveryHistory';
 import { hasStatus } from '../server/errors';
@@ -33,7 +34,7 @@ export default function BlockedRecovery({ repo, ticket, run, api, disabled, exec
     setError('');
     await execute('Recovery note saved. No approval or execution granted.', async () => {
       try {
-        const saved = await api<Run>(`/api/runs/${encodeURIComponent(run.id)}/recovery`, { method: 'POST', body: JSON.stringify({ revision: ticket.revision, noteId: base.note?.id ?? null, instructions: submitted }) });
+        const saved = await runsApi.saveRecovery(api, run.id, { revision: ticket.revision, noteId: base.note?.id ?? null, instructions: submitted });
         setBase({ note: saved.recoveryNote, revision: ticket.revision, suggested });
         setInstructions(current => current === submitted ? saved.recoveryNote!.instructions : current);
       } catch (cause) { setError(cause instanceof Error ? cause.message : 'Recovery note save was not confirmed.'); throw cause; }
@@ -50,7 +51,7 @@ export default function BlockedRecovery({ repo, ticket, run, api, disabled, exec
     setError('');
     await execute('Recovery reviewed; Ready requested. Existing execution gates still apply.', async () => {
       try {
-        await api(`/api/tickets/${encodeURIComponent(ticket.repoId)}/${encodeURIComponent(ticket.id)}/action`, { method: 'POST', body: JSON.stringify({ action: 'recover', revision: ticket.revision, executionVersion: ticket.executionVersion ?? null, runId: run.id, noteId: note.id }) });
+        await ticketsApi.action(api, ticket.repoId, ticket.id, { action: 'recover', revision: ticket.revision, executionVersion: ticket.executionVersion ?? null, runId: run.id, noteId: note.id });
       } catch (cause) { setError(cause instanceof Error ? cause.message : 'Recovery retry was not confirmed.'); throw cause; }
     });
   }
@@ -90,8 +91,8 @@ export default function BlockedRecovery({ repo, ticket, run, api, disabled, exec
           const changed = new Error('Source run changed; reopen the current ticket.');
           const missing = (cause: unknown) => { throw hasStatus(cause, 404) ? changed : cause; };
           const [currentRun, currentTicket] = await Promise.all([
-            api<Run>(`/api/runs/${encodeURIComponent(run.id)}`).catch(missing),
-            api<Ticket>(`/api/repos/${encodeURIComponent(ticket.repoId)}/tickets/${encodeURIComponent(ticket.id)}`).catch(missing),
+            runsApi.get(api, run.id).catch(missing),
+            ticketsApi.get(api, ticket.repoId, ticket.id).catch(missing),
           ]);
           if (currentTicket.removed || currentTicket.runId !== currentRun.id) throw changed;
           setBase({ note: currentRun.recoveryNote, revision: currentTicket.revision, suggested }); setInstructions(currentRun.recoveryNote?.instructions ?? suggested); setError('');

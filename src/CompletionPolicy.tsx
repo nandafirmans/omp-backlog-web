@@ -3,7 +3,8 @@ import type { FormEvent } from 'react';
 import { Button, Input, InputNumber, Modal, Select, Tag } from 'antd';
 import { useBlocker } from 'react-router';
 import type { CheckSuggestion, CheckTrial, Repo, Settings, VerificationRecipe } from '../server/contracts';
-import type { RequestApi } from './Workspace';
+import type { RequestApi } from './lib/http';
+import { executionModels } from './lib/api';
 import { commandText, commissionedRecipe, completionDraft, parseCommand } from './completionPolicy';
 import type { CompletionDraft } from './completionPolicy';
 import { errorMessage } from '../server/errors';
@@ -67,7 +68,7 @@ export default function CompletionPolicy({ repo, settings, api, execute, busy, o
   async function loadModels() {
     setModels({ status: 'loading', items: [] });
     try {
-      const result = await api<{ models: { provider: string; id: string; name: string }[] }>('/api/settings/models', { method: 'POST', body: JSON.stringify({ executable: settings.executable, model: settings.model }) });
+      const result = await executionModels(api, settings.executable, settings.model);
       setModels({ status: 'ready', items: result.models.map(model => ({ value: `${model.provider}/${model.id}`, label: `${model.name} · ${model.provider}/${model.id}` })) });
     } catch (cause) { setModels({ status: 'error', items: [], message: errorMessage(cause) }); }
   }

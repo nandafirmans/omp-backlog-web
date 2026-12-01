@@ -5,14 +5,15 @@ import { ArrowClockwiseIcon, ArrowLeftIcon, CheckCircleIcon, ColumnsIcon, FileCo
 import type { Icon } from '@phosphor-icons/react';
 import { useBlocker, useLinkClickHandler, useNavigate } from 'react-router';
 import type { Repo, WorkspaceReview } from '../server/contracts';
-import type { RequestApi } from './Workspace';
+import { jsonRequest, type RequestApi } from './lib/http';
+import { reconcileWorkspace } from './lib/api';
 import WorkspaceDiff from './WorkspaceDiff';
 import { fileTree } from './fileTree';
 import type { FileTreeNode } from './fileTree';
 import { errorMessage } from '../server/errors';
 
 interface Props { repo: Repo; api: RequestApi; disabled: boolean; onCommitted: () => Promise<void> }
-const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
+const json = (body: unknown) => jsonRequest('POST', body);
 const fileIcons: Record<string, Icon> = {
   ts: FileTsIcon, mts: FileTsIcon, cts: FileTsIcon, tsx: FileTsxIcon, js: FileJsIcon, mjs: FileJsIcon, cjs: FileJsIcon, jsx: FileJsxIcon,
   css: FileCssIcon, scss: FileCssIcon, html: FileHtmlIcon, md: FileMdIcon, mdx: FileMdIcon, py: FilePyIcon, rs: FileRsIcon, sql: FileSqlIcon,
@@ -158,7 +159,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
     if (rechecking || !handoffId) return;
     setRechecking(true); setRecheckError('');
     try {
-      await api(`/api/repos/${encodeURIComponent(repo.id)}/reconcile-workspace`, json({ handoffId }));
+      await reconcileWorkspace(api, repo.id, handoffId);
       await onCommitted();
       void navigate(boardPath);
     } catch (cause) { setRecheckError(errorMessage(cause)); }

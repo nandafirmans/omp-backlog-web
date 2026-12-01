@@ -8,7 +8,7 @@ import plan from '../PLAN.md?raw';
 import MarkdownPreview from './MarkdownPreview';
 import Workspace from './Workspace';
 import useRunAlerts from './useRunAlerts';
-import type { RequestApi } from './Workspace';
+import { sendRequest, type RequestApi } from './lib/http';
 import { isThemeMode, themeModes, themes } from './themes';
 import { coalesce } from './coalesce';
 import type { ThemeMode } from './themes';
@@ -59,21 +59,10 @@ export default function App() {
     localStorage.setItem('omp-color-mode', colorMode);
   }, [colorMode, resolvedTheme, palette, dark]);
 
-  const api: RequestApi = useCallback(async <T,>(path: string, init?: RequestInit): Promise<T> => {
-    const headers = new Headers(init?.headers);
-    if (init?.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
-    if (init?.method && !['GET', 'HEAD'].includes(init.method)) headers.set('X-CSRF-Token', csrf.current);
-    const response = await fetch(path, { ...init, headers, credentials: 'same-origin' });
-    let result: unknown;
-    // Proxy or crash pages are not JSON; keep the status (and 401 logout) instead of a parse error.
-    try { result = await response.json(); } catch { if (response.ok) throw new Error(`Malformed response (${response.status})`); }
-    if (!response.ok) {
-      if (response.status === 401) { ++refreshSequence.current; csrf.current = ''; setSession(previous => ({ authenticated: false, configured: previous?.configured ?? true, csrf: '' })); setSnapshot(undefined); }
-      const message = typeof result === 'object' && result !== null && 'error' in result ? String(result.error) : `Request failed (${response.status})`;
-      throw Object.assign(new Error(message), { status: response.status });
-    }
-    return result as T;
-  }, []);
+  const api: RequestApi = useCallback(<T,>(path: string, init?: RequestInit) => sendRequest<T>(path, init, csrf.current, () => {
+    ++refreshSequence.current; csrf.current = '';
+    setSession(previous => ({ authenticated: false, configured: previous?.configured ?? true, csrf: '' })); setSnapshot(undefined);
+  }), []);
 
   const readSession = useCallback(async () => {
     const next = await api<Session>('/api/session');
