@@ -8,7 +8,7 @@ import { assertWorkspaceOwners, handleAgentWorkspaceRequest } from './agent-work
 import { closeDrafts } from './drafting';
 import { groupMembers } from './process-identity';
 import { closeStore, createStore } from './store';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 
 function stopFixtureGroup(pid: number): void {
   try { process.kill(-pid, 'SIGKILL'); }

@@ -1,5 +1,5 @@
 import type { BlockerDetails, HostVerification, RecoveryContext, RecoveryHistory, Run, Store, Ticket } from './contracts';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 import { redactTranscript } from './transcript';
 import { object } from './rpc';
 import { createHash } from 'node:crypto';

@@ -8,7 +8,7 @@ import type { DraftPreparation, DraftSnapshot } from './drafting-contracts';
 import { handleAgentWorkspaceRequest, WORKSPACE_LIMITS } from './agent-workspaces';
 import { closeDrafts, handleDraftRequest } from './drafting';
 import { closeStore, createStore } from './store';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 import { settleResponseOperations } from './response-operations';
 
 interface WorkspaceFixture {

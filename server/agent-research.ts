@@ -5,7 +5,7 @@ import type { Repo, Store } from './contracts';
 import type { ResearchReference, ResearchResult } from './agent-research-contracts';
 import { resolveDraftReference } from './completions';
 import { digest, within } from './store';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 
 export const RESEARCH_LIMITS = { files: 12, fileBytes: 128 * 1024, totalBytes: 256 * 1024, pathLength: 1024 } as const;
 

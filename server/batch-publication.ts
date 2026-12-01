@@ -5,7 +5,8 @@ import type { BatchOperation, BatchReview, ProposalSet, TaskProposal } from './a
 import type { Repo, Store } from './contracts';
 import { database, digest, token } from './store';
 import { validateTaskExtraction } from './task-extraction';
-import { atomicPublish, attachmentReferences, batchInactive, batchReserved, HttpError, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, readTicket, reconcileTickets, safePath, serializeWrite, validTicketId, validateCompleteTicket } from './tickets';
+import { atomicPublish, attachmentReferences, batchInactive, batchReserved, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, readTicket, reconcileTickets, safePath, serializeWrite, validTicketId, validateCompleteTicket } from './tickets';
+import { HttpError } from './http';
 
 function workspace(store: Store, repo: Repo, id: string) {
   const value = store.get('agentWorkspaces', id);

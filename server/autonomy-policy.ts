@@ -4,7 +4,8 @@ import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CheckSuggestion, CheckTrial, CompletionPolicy, Repo, Store, VerificationRecipe } from './contracts';
 import { captureBaseline, recipeIdentity } from './autonomy';
-import { HttpError, readSafe } from './tickets';
+import { readSafe } from './tickets';
+import { HttpError } from './http';
 import { workspaceOperation } from './workspace-commit';
 import { assertWorkspaceIdentity, claimedWorkspaceConflict } from './workspace-identity';
 

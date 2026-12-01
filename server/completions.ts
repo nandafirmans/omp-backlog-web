@@ -3,7 +3,7 @@ import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { within } from './store';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 
 interface Completion { label: string; value: string; description?: string }
 interface Result { items: Completion[]; truncated: boolean }

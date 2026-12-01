@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Repo, Store } from './contracts';
 import { formatResearchContext, researchRepository, RESEARCH_LIMITS } from './agent-research';
 import { closeStore, createStore, digest } from './store';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 
 async function fixture(run: (context: { store: Store; repo: Repo; root: string }) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'omp-research-'));

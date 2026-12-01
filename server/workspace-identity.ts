@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Repo, Store, WorkspaceIdentity } from './contracts';
 import { isClaimed } from './contracts';
 import { within } from './store';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 
 const unavailable = () => new HttpError(409, 'Workspace identity is unavailable or changed; restore repository access and inspect before retrying');
 

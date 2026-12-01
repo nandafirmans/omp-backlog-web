@@ -6,7 +6,8 @@ import type { DraftContext, DraftSnapshot } from './drafting-contracts';
 import { createWorkspaceDraft, discoverExecutionModels, handleDraftRequest, readDraftBody, workspaceDraftSnapshot } from './drafting';
 import { groupMembers, identity } from './process-identity';
 import { database, digest } from './store';
-import { HttpError, MAX_ATTACHMENTS_TOTAL } from './tickets';
+import { MAX_ATTACHMENTS_TOTAL } from './tickets';
+import { HttpError, json } from './http';
 import { researchRepository } from './agent-research';
 import { inspectBatch, operationFor, publicOperation, recoverBatch } from './batch-publication';
 import { acceptResponseOperation, activeResponseOwner, responseOperations } from './response-operations';
@@ -16,7 +17,6 @@ const live = new Map<string, { store: Store; draftId: string }>();
 const operations = new Set<string>();
 const accepted = new Map<string, { key: string; hash: string }>();
 const keyFor = (store: Store, id: string) => `${store.dataDir}/${id}`;
-const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 const bytes = (value: string) => Buffer.byteLength(value);
 interface TurnReceipt { request: Request; key: string; hash: string }
 

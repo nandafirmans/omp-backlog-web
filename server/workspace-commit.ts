@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Repo, Store, WorkspaceIdentity, WorkspaceReview } from './contracts';
 import { digest } from './store';
-import { HttpError, safePath } from './tickets';
+import { safePath } from './tickets';
+import { HttpError } from './http';
 import { generateIsolatedDraft } from './drafting';
 import { assertWorkspaceIdentity, claimedWorkspaceConflict, inspectWorkspaceIdentity, workspaceConflict } from './workspace-identity';
 

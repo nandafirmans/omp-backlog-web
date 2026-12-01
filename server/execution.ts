@@ -1,6 +1,6 @@
 import type { ExecutionOverrides, Run, RunConfiguration, Settings, Ticket } from './contracts';
 import { THINKING_LEVELS } from './contracts';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 import { object } from './rpc';
 
 export function parseExecutionOverrides(value: unknown): ExecutionOverrides {

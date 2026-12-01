@@ -7,7 +7,7 @@ import type { DraftPreparation, DraftSnapshot } from './drafting-contracts';
 import { closeDrafts, createWorkspaceDraft, discoverExecutionModels, generateIsolatedDraft, handleDraftRequest } from './drafting';
 import { resolveDraftReference } from './completions';
 import { closeStore, createStore } from './store';
-import { HttpError } from './tickets';
+import { HttpError } from './http';
 
 async function fixture(run: (context: { repo: Repo; store: Store; call(path?: string, method?: string, value?: unknown): Promise<Response>; root: string; executable: string }) => Promise<void>, mode = '') {
   const root = await mkdtemp(join(tmpdir(), 'omp-drafting-test-'));

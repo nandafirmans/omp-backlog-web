@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import type { Run, Store, Ticket, VerificationReceipt } from './contracts';
 import { digest } from './store';
 import { object } from './rpc';
-import { HttpError, readSafe, safePath } from './tickets';
+import { readSafe, safePath } from './tickets';
+import { HttpError } from './http';
 
 const MAX_ARTIFACT = 512 * 1024;
 const MAX_TOTAL = 10 * 1024 * 1024;

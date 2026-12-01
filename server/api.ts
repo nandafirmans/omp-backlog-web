@@ -5,7 +5,8 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import type { Repo, Runtime, Settings, Store } from './contracts';
 import { THINKING_LEVELS, isClaimed } from './contracts';
 import { database, digest, subscribe, token, within } from './store';
-import { batchInactive, HttpError, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, deleteTickets, reconcileTickets, ticketDirectory, uploadAttachment, validAttachmentName, writeTicket } from './tickets';
+import { batchInactive, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, deleteTickets, reconcileTickets, ticketDirectory, uploadAttachment, validAttachmentName, writeTicket } from './tickets';
+import { HttpError, json } from './http';
 import { completions } from './completions';
 import { requestOrigin, parseRemoteOrigin } from './access';
 import { proofDownload } from './evidence';
@@ -24,13 +25,6 @@ interface Owner { username: string; hash: string }
 const SESSION_AGE = 12 * 60 * 60 * 1000;
 // Anonymous sessions only carry a pre-login CSRF token; cap them so unauthenticated polling cannot grow the database.
 const MAX_ANONYMOUS_SESSIONS = 1000;
-function json(body: unknown, status = 200, headers?: HeadersInit): Response {
-  const responseHeaders = new Headers(headers);
-  responseHeaders.set('Content-Type', 'application/json; charset=utf-8');
-  responseHeaders.set('Cache-Control', 'no-store');
-  responseHeaders.set('X-Content-Type-Options', 'nosniff');
-  return new Response(JSON.stringify(body), { status, headers: responseHeaders });
-}
 function equal(a: string, b: string): boolean { const left = Buffer.from(a); const right = Buffer.from(b); return left.length === right.length && timingSafeEqual(left, right); }
 async function body(request: Request): Promise<Record<string, unknown>> {
   if (!request.headers.get('content-type')?.startsWith('application/json')) throw new HttpError(415, 'Use application/json');

@@ -8,7 +8,8 @@ import { previewBatch, publishBatch } from './batch-publication';
 import { groupMembers, identity } from './process-identity';
 import { assertWorkspaceOwners } from './agent-workspaces';
 import { digest } from './store';
-import { attachmentReferences, HttpError } from './tickets';
+import { attachmentReferences } from './tickets';
+import { HttpError } from './http';
 
 const active = new Set<string>();
 const workers = new Map<string, Promise<void>>();

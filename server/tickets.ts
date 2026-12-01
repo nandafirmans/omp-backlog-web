@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { dlopen, ptr, read } from 'bun:ffi';
 import type { Attachment, Mode, Repo, Store, Ticket } from './contracts';
+import { HttpError } from './http';
 import { isClaimed } from './contracts';
 import { database, digest, within } from './store';
 
@@ -12,7 +13,6 @@ export const MAX_ATTACHMENT = 10 * 1024 * 1024;
 export const MAX_ATTACHMENTS_TOTAL = 50 * 1024 * 1024;
 export const validTicketId = (id: string) => /^T[0-9]{3,8}$/.test(id);
 export const validAttachmentName = (name: string) => /^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,119}$/.test(name) && !name.includes('..') && /\.(png|jpe?g|gif|webp|json|txt|md|csv|pdf|docx?|xlsx?|odt)$/i.test(name);
-export class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 export async function safePath(root: string, path: string, allowMissing = false): Promise<string> {
   const canonical = await realpath(root);
   if (canonical !== resolve(root)) throw new HttpError(400, 'Root directory changed or became a symlink; register it again');

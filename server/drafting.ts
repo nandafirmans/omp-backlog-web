@@ -8,7 +8,8 @@ import { completions, readDraftSkills, resolveDraftReference } from './completio
 import { formatResearchContext, researchRepository } from './agent-research';
 import { setTimeout as delay } from 'node:timers/promises';
 import { accountedTokens, object, RpcProcess, type Frame } from './rpc';
-import { HttpError, MAX_ATTACHMENT, MAX_ATTACHMENTS_TOTAL, validAttachmentName } from './tickets';
+import { MAX_ATTACHMENT, MAX_ATTACHMENTS_TOTAL, validAttachmentName } from './tickets';
+import { HttpError, json } from './http';
 import { digest } from './store';
 
 const MAX_SESSIONS = 4;
@@ -21,8 +22,6 @@ const IDLE_MS = 10 * 60000;
 const SESSION_MS = 45 * 60000;
 const sessions = new Map<string, Draft>();
 const closingStores = new WeakSet<Store>();
-const noCache = { 'Cache-Control': 'no-store' };
-const json = (value: unknown) => Response.json(value, { headers: noCache });
 export interface WorkspaceDraftOptions {
   messages: DraftMessage[];
   model: DraftSnapshot['model'];
