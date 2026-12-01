@@ -7,7 +7,7 @@ export interface AcceptedDraftTurn extends DraftTurnOptions {
   contextHash: string;
   preparedMessage: string;
   preparedImages: { type: 'image'; mimeType: string; data: string }[];
-  uploads: { name: string; data: string }[];
+  uploads: { name: string; bytes: Uint8Array }[];
 }
 export interface DraftMessage { role: 'user' | 'assistant'; text: string; model?: string; thinking?: string; status?: 'complete' | 'partial' | 'failed' }
 export interface DraftContext { key: string; label: string; status: 'ready' | 'unsupported' | 'failed' | 'excluded'; detail: string }

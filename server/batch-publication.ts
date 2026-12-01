@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { BatchOperation, BatchReview, ProposalSet, TaskProposal } from './agent-workspace-contracts';
 import type { Repo, Store } from './contracts';
-import { database, digest, token } from './store';
+import { database, digest, getBlob, putBlob, token } from './store';
 import { validateTaskExtraction } from './task-extraction';
 import { atomicPublish, attachmentReferences, batchInactive, batchReserved, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, readTicket, reconcileTickets, safePath, serializeWrite, validTicketId, validateCompleteTicket } from './tickets';
 import { HttpError } from './http';
@@ -75,17 +75,17 @@ function externalGraph(store: Store, repo: Repo, tickets: BatchOperation['ticket
   for (const ticket of tickets) visit(ticket.id);
   return Object.fromEntries(Object.entries(revisions).sort(([a], [b]) => a.localeCompare(b)));
 }
-const ticketFiles = (ticket: BatchOperation['tickets'][number]) => (ticket.files ?? []).map(file => ({ name: file.name, bytes: Buffer.from(file.data, 'base64') }));
-function payloadHash(op: BatchOperation): string {
+const ticketFiles = (store: Store, ticket: BatchOperation['tickets'][number]) => (ticket.files ?? []).map(file => ({ name: file.name, bytes: getBlob(store, file.hash) }));
+export function payloadHash(op: BatchOperation): string {
   return digest(JSON.stringify({ id: op.id, repoId: op.repoId, repoPath: op.repoPath, rootIdentity: op.rootIdentity, workspaceId: op.workspaceId, reviewId: op.reviewId, reviewVersion: op.reviewVersion, workspaceVersion: op.workspaceVersion, sourcePlanRevisionId: op.sourcePlanRevisionId, mode: op.mode, expires: op.expires, acknowledgeStalePlan: op.acknowledgeStalePlan, ...(op.creationHold ? { creationHold: true } : {}), externalRevisions: op.externalRevisions, tickets: op.tickets.map(({ key, id, markdown, dependencies, files }) => ({ key, id, markdown, dependencies, ...(files?.length ? { files } : {}) })) }));
 }
-function validateJournal(op: BatchOperation): void {
+function validateJournal(store: Store, op: BatchOperation): void {
   if (!op.rootIdentity || ![op.rootIdentity.dev, op.rootIdentity.ino, op.rootIdentity.birthtimeMs].every(value => typeof value === 'number' && Number.isFinite(value) && value > 0)) throw new HttpError(409, 'Repository root identity was not recorded; inspect the legacy publication and request a new review');
   if (!Array.isArray(op.tickets) || op.tickets.length < 1 || op.tickets.length > 12 || op.tickets.some(ticket => !ticket || typeof ticket.key !== 'string' || typeof ticket.id !== 'string' || typeof ticket.markdown !== 'string' || !Array.isArray(ticket.dependencies) || ticket.dependencies.some(dependency => typeof dependency !== 'string') || (ticket.stage !== undefined && typeof ticket.stage !== 'string')) || new Set(op.tickets.map(ticket => ticket.id)).size !== op.tickets.length || !op.externalRevisions || typeof op.externalRevisions !== 'object' || Array.isArray(op.externalRevisions) || Object.values(op.externalRevisions).some(value => typeof value !== 'string')) throw new HttpError(409, 'Publication journal ticket manifest is invalid');
   if (!op.payloadHash || payloadHash(op) !== op.payloadHash) throw new HttpError(409, 'Publication journal payload identity is invalid');
   const base = join(op.repoPath, '.omp-backlog');
   for (const ticket of op.tickets) {
-    if (!validTicketId(ticket.id) || validateCompleteTicket(ticket.markdown, ticketFiles(ticket)).id !== ticket.id) throw new HttpError(409, 'Publication journal ticket identity is invalid');
+    if (!validTicketId(ticket.id) || validateCompleteTicket(ticket.markdown, ticketFiles(store, ticket)).id !== ticket.id) throw new HttpError(409, 'Publication journal ticket identity is invalid');
     if (ticket.stage && (dirname(ticket.stage) !== base || !/^\.batch-stage-[a-f0-9]{64}$/.test(basename(ticket.stage)))) throw new HttpError(409, 'Publication journal staging location is invalid');
     const identity = [ticket.dev, ticket.ino, ticket.birthtimeMs];
     if (identity.some(value => value !== undefined) && (!ticket.stage || identity.some(value => typeof value !== 'number' || !Number.isFinite(value)))) throw new HttpError(409, 'Publication journal staging identity is incomplete');
@@ -96,7 +96,7 @@ async function checkRootIdentity(repo: Repo, expected: NonNullable<BatchOperatio
   const info = await lstat(repo.path);
   if (!info.isDirectory() || info.dev !== expected.dev || info.ino !== expected.ino || info.birthtimeMs !== expected.birthtimeMs) throw new HttpError(409, 'Repository root identity changed; restore the reviewed repository before recovery');
 }
-export function previewBatch(store: Store, repo: Repo, id: string, input: Record<string, unknown>, automatic?: { responseIndex: number; set: ProposalSet; uploads: { name: string; data: string }[] }): Promise<BatchOperation> {
+export function previewBatch(store: Store, repo: Repo, id: string, input: Record<string, unknown>, automatic?: { responseIndex: number; set: ProposalSet; uploads: { name: string; hash: string }[] }): Promise<BatchOperation> {
   return serializeWrite(store, async () => {
     await reconcileTickets(store, true);
     const automaticReview: BatchReview | undefined = automatic && { id: crypto.randomUUID(), version: 1, proposalSetId: automatic.set.id, proposals: automatic.set.payload.proposals, selectedKeys: automatic.set.payload.proposals.map(proposal => proposal.key), updatedAt: Date.now() };
@@ -139,7 +139,7 @@ export function previewBatch(store: Store, repo: Repo, id: string, input: Record
         if (!file) throw new HttpError(400, `Referenced attachment ${name} was not retained with this conversation`);
         return file;
       });
-      validateCompleteTicket(markdown, files.map(file => ({ name: file.name, bytes: Buffer.from(file.data, 'base64') })));
+      validateCompleteTicket(markdown, files.map(file => ({ name: file.name, bytes: getBlob(store, file.hash) })));
       return { key, id: ids.get(key)!, markdown, dependencies, ...(files.length ? { files } : {}) };
     });
     const operation: BatchOperation = { id: token(), repoId: repo.id, repoPath: repo.path, rootIdentity, workspaceId: id, reviewId: review.id, reviewVersion: review.version, proposalSetId: set.id, workspaceVersion: input.version as number, sourcePlanRevisionId: set.sourcePlanRevisionId, payloadHash: '', externalRevisions: externalGraph(store, repo, tickets), mode: latest.mode, expires: Date.now() + 600000, acknowledgeStalePlan: input.acknowledgeStalePlan as boolean, ...(automatic ? { creationHold: true } : {}), state: 'prepared', tickets };
@@ -187,7 +187,7 @@ type DirectoryInspection = {
   files: { status: 'match' | 'missing' | 'mismatch' | 'unexpected'; details: string[] };
 };
 
-async function inspectDirectory(repo: Repo, path: string | undefined, ticket: BatchOperation['tickets'][number]): Promise<DirectoryInspection> {
+async function inspectDirectory(store: Store, repo: Repo, path: string | undefined, ticket: BatchOperation['tickets'][number]): Promise<DirectoryInspection> {
   const expectedIdentity = ticket.dev !== undefined && ticket.ino !== undefined && ticket.birthtimeMs !== undefined
     ? { dev: ticket.dev, ino: ticket.ino, birthtimeMs: ticket.birthtimeMs } : null;
   const result: DirectoryInspection = { status: 'missing', identity: null, expectedIdentity, files: { status: 'missing', details: ['Directory is missing'] } };
@@ -216,7 +216,7 @@ async function inspectDirectory(repo: Repo, path: string | undefined, ticket: Ba
       if (JSON.stringify(names) !== JSON.stringify(expected)) details.push('Attachment names differ from the journal');
       for (const file of ticket.files) {
         const actual = await readSafe(repo.path, join(folder, file.name), MAX_ATTACHMENT);
-        if (!Buffer.from(actual).equals(Buffer.from(file.data, 'base64'))) details.push(`Attachment ${file.name} differs from the journal`);
+        if (!Buffer.from(actual).equals(getBlob(store, file.hash))) details.push(`Attachment ${file.name} differs from the journal`);
       }
     }
     result.files = { status: unexpected.length ? 'unexpected' : details.length ? 'mismatch' : 'match', details };
@@ -231,7 +231,7 @@ async function inspectDirectory(repo: Repo, path: string | undefined, ticket: Ba
 async function inspectOperation(store: Store, repo: Repo, op: BatchOperation) {
   const reasons: string[] = [];
   if (op.state !== 'publishing' && op.state !== 'blocked') reasons.push('Only an interrupted or blocked publication can be recovered');
-  try { validateJournal(op); } catch (error) { return { confirmation: op.id, state: op.state, safeToResume: false, reasons: [error instanceof Error ? error.message : 'Publication journal is invalid'], tickets: [] }; }
+  try { validateJournal(store, op); } catch (error) { return { confirmation: op.id, state: op.state, safeToResume: false, reasons: [error instanceof Error ? error.message : 'Publication journal is invalid'], tickets: [] }; }
   const latest = store.get('repos', repo.id);
   if (!latest || latest.path !== op.repoPath || latest.mode !== op.mode) reasons.push('Project path or execution mode changed');
   try { await checkRootIdentity(repo, op.rootIdentity!); }
@@ -247,16 +247,16 @@ async function inspectOperation(store: Store, repo: Repo, op: BatchOperation) {
   const tickets = [];
   for (const ticket of op.tickets) {
     const validStage = !ticket.stage || dirname(ticket.stage) === base && /^\.batch-stage-[a-f0-9]{64}$/.test(basename(ticket.stage));
-    const stage = await inspectDirectory(repo, validStage ? ticket.stage : undefined, ticket);
+    const stage = await inspectDirectory(store, repo, validStage ? ticket.stage : undefined, ticket);
     if (!validStage) { stage.status = 'mismatch'; stage.files = { status: 'mismatch', details: ['Journaled staging location is invalid'] }; }
-    const published = await inspectDirectory(repo, join(base, 'tickets', ticket.id), ticket);
+    const published = await inspectDirectory(store, repo, join(base, 'tickets', ticket.id), ticket);
     const clean = (item: DirectoryInspection) => item.status === 'match' && item.files.status === 'match';
     let status: 'not_started' | 'staged' | 'published' | 'ambiguous' = 'ambiguous';
     if (stage.status === 'missing' && published.status === 'missing' && !stage.expectedIdentity && validStage) status = 'not_started';
     else if (clean(stage) && published.status === 'missing') status = 'staged';
     else if (stage.status === 'missing' && clean(published)) status = 'published';
     if (status === 'ambiguous') reasons.push(`${ticket.id}: directory identity or payload cannot be proven; inspect without overwriting or deleting files`);
-    tickets.push({ id: ticket.id, key: ticket.key, status, expectedRevision: validateCompleteTicket(ticket.markdown, ticketFiles(ticket)).revision, stage, published });
+    tickets.push({ id: ticket.id, key: ticket.key, status, expectedRevision: validateCompleteTicket(ticket.markdown, ticketFiles(store, ticket)).revision, stage, published });
   }
   return { confirmation: op.id, state: op.state, safeToResume: reasons.length === 0, reasons, tickets };
 }
@@ -274,7 +274,7 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
     let injecting = false;
     const checkpoint = (stage: string) => { if (fault) { injecting = true; fault(stage); injecting = false; } };
     const checkAuthority = () => {
-      validateJournal(op);
+      validateJournal(store, op);
       if (JSON.stringify(externalGraph(store, repo, op.tickets)) !== JSON.stringify(op.externalRevisions)) throw new HttpError(409, 'An existing dependency changed since preview');
       if (op.state === 'prepared' && !op.creationHold) checkReview(store, repo, workspaceId, { version: op.workspaceVersion, reviewId: op.reviewId, reviewVersion: op.reviewVersion, acknowledgeStalePlan: op.acknowledgeStalePlan });
       const latest = store.get('repos', repo.id);
@@ -285,7 +285,7 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
       if (!op.invalidated) { op.invalidated = true; op.compacted = true; op.tickets = []; store.save('batchOperations', op); }
       throw new HttpError(409, 'Review expired');
     }
-    validateJournal(op);
+    validateJournal(store, op);
     await checkRootIdentity(repo, op.rootIdentity!);
     if (op.state !== 'prepared' && !recovery) throw new HttpError(409, 'Publication needs operator inspection and explicit recovery');
     await reconcileTickets(store, true);
@@ -330,7 +330,7 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
               const folder = join(ticket.stage, 'attachments'); await mkdir(folder, { mode: 0o700 });
               for (const attachment of ticket.files) {
                 const output = await open(join(folder, attachment.name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-                try { await output.writeFile(Buffer.from(attachment.data, 'base64')); await output.sync(); } finally { await output.close(); }
+                try { await output.writeFile(getBlob(store, attachment.hash)); await output.sync(); } finally { await output.close(); }
               }
               const directory = await open(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
               try { await directory.sync(); } finally { await directory.close(); }
@@ -351,7 +351,7 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
             await safePath(repo.path, ticket.stage!);
             const info = await lstat(ticket.stage!);
             if (ticket.birthtimeMs === undefined || info.dev !== ticket.dev || info.ino !== ticket.ino || info.birthtimeMs !== ticket.birthtimeMs || !info.isDirectory()) throw new Error('Staging identity changed');
-            const staged = await inspectDirectory(repo, ticket.stage!, ticket);
+            const staged = await inspectDirectory(store, repo, ticket.stage!, ticket);
             if (staged.status !== 'match' || staged.files.status !== 'match') throw new Error('Staged payload changed');
             const currentParent = await lstat(tickets); const opened = await parent.stat();
             if (currentParent.dev !== opened.dev || currentParent.ino !== opened.ino) throw new Error('Ticket directory changed');
@@ -362,7 +362,7 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
             atomicPublish(ticket.stage!, parent.fd, ticket.id);
             checkpoint('renamed');
           }
-          const inspected = await inspectDirectory(repo, dest, ticket);
+          const inspected = await inspectDirectory(store, repo, dest, ticket);
           if (inspected.status !== 'match' || inspected.files.status !== 'match') throw new Error('Published directory identity or payload changed');
           await parent.sync();
           const stagingParent = await open(base, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
@@ -377,13 +377,13 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
       await reconcileTickets(store, true);
       for (const ticket of op.tickets) {
         const current = store.get('tickets', `${repo.id}/${ticket.id}`);
-        if (!current || current.error || current.revision !== validateCompleteTicket(ticket.markdown, ticketFiles(ticket)).revision) throw new Error('Published ticket changed or failed validation');
-        const inspected = await inspectDirectory(repo, join(tickets, ticket.id), ticket);
+        if (!current || current.error || current.revision !== validateCompleteTicket(ticket.markdown, ticketFiles(store, ticket)).revision) throw new Error('Published ticket changed or failed validation');
+        const inspected = await inspectDirectory(store, repo, join(tickets, ticket.id), ticket);
         if (inspected.status !== 'match' || inspected.files.status !== 'match') throw new Error('Published ticket directory identity or payload changed before activation');
       }
       await checkRootIdentity(repo, op.rootIdentity!);
       checkAuthority();
-      const completed = { ...op, state: 'complete' as const, compacted: true, tickets: op.tickets.map(ticket => ({ key: ticket.key, id: ticket.id, dependencies: ticket.dependencies, revision: validateCompleteTicket(ticket.markdown, ticketFiles(ticket)).revision, markdown: '' })) };
+      const completed = { ...op, state: 'complete' as const, compacted: true, tickets: op.tickets.map(ticket => ({ key: ticket.key, id: ticket.id, dependencies: ticket.dependencies, revision: validateCompleteTicket(ticket.markdown, ticketFiles(store, ticket)).revision, markdown: '' })) };
       store.transaction(() => {
         if (op.creationHold) for (const ticket of op.tickets) {
           const current = store.get('tickets', `${repo.id}/${ticket.id}`);
@@ -399,5 +399,29 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
       op.state = 'blocked'; op.error = error instanceof Error ? error.message : 'Unknown publication failure'; store.save('batchOperations', op);
       throw new HttpError(409, `Batch publication requires operator inspection: ${error instanceof Error ? error.message : 'unknown failure'}`);
     }
+  });
+}
+
+/**
+ * Move upload bytes that older records kept inline as base64 into the blob table, once at startup.
+ * Unfinished publication journals keep a valid payload hash, so their recovery still works.
+ */
+export function migrateInlineAttachments(store: Store): void {
+  const db = database(store);
+  if (db.query('SELECT id FROM blob_migration_meta WHERE id=1').get()) return;
+  type Inline = { name: string; hash?: string; data?: string };
+  const moved = (files: Inline[]) => files.map(file => ({ name: file.name, hash: file.hash ?? putBlob(store, Buffer.from(file.data ?? '', 'base64')) }));
+  store.transaction(() => {
+    for (const value of store.list('agentWorkspaces')) {
+      for (const turn of value.acceptedTurns) if (turn.sourceContext) turn.sourceContext.uploads = moved(turn.sourceContext.uploads);
+      store.save('agentWorkspaces', value);
+    }
+    for (const op of store.list('batchOperations')) {
+      const valid = payloadHash(op) === op.payloadHash;
+      for (const ticket of op.tickets) if (ticket.files) ticket.files = moved(ticket.files);
+      if (valid) op.payloadHash = payloadHash(op);
+      store.save('batchOperations', op);
+    }
+    db.exec('INSERT INTO blob_migration_meta VALUES(1)');
   });
 }

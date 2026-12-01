@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Entities, RunSummary, Settings, Store } from './contracts';
+import { HttpError } from './http';
 
 const databases = new WeakMap<Store, Database>();
 const events = new WeakMap<Store, EventTarget>();
@@ -24,6 +25,22 @@ export function subscribe(store: Store, callback: () => void): () => void {
 export function runSummaries(store: Store): RunSummary[] {
   return database(store).query<{ value: string }, []>("SELECT json_remove(value,'$.transcript','$.conversation') AS value FROM records WHERE kind='runs' ORDER BY id").all().map(row => JSON.parse(row.value) as RunSummary);
 }
+/** Keep upload bytes once, by SHA-256, outside the JSON records that name them. */
+export function putBlob(store: Store, bytes: Uint8Array): string {
+  const hash = digest(bytes);
+  database(store).query('INSERT OR IGNORE INTO blobs(hash,data) VALUES(?,?)').run(hash, bytes);
+  return hash;
+}
+export function getBlob(store: Store, hash: string): Uint8Array<ArrayBuffer> {
+  const row = database(store).query<{ data: Uint8Array }, [string]>('SELECT data FROM blobs WHERE hash=?').get(hash);
+  if (!row) throw new HttpError(409, 'Retained attachment content is missing');
+  return new Uint8Array(row.data);
+}
+/** Delete these blobs unless a conversation or publication journal still names them. */
+export function releaseBlobs(store: Store, hashes: Iterable<string>): void {
+  const release = database(store).query("DELETE FROM blobs WHERE hash=?1 AND NOT EXISTS (SELECT 1 FROM records WHERE kind IN ('agentWorkspaces','batchOperations') AND instr(value,?1)>0)");
+  for (const hash of new Set(hashes)) release.run(hash);
+}
 export function closeStore(store: Store): void { database(store).close(); }
 export function createStore(directory = process.env.OMP_BACKLOG_DATA || join(homedir(), '.local/share/omp-backlog-web')): Store {
   const requested = resolve(directory);
@@ -43,7 +60,9 @@ export function createStore(directory = process.env.OMP_BACKLOG_DATA || join(hom
     CREATE TABLE IF NOT EXISTS config (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS owner (id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL, hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, csrf TEXT NOT NULL, authenticated INTEGER NOT NULL, expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS throttle (id INTEGER PRIMARY KEY CHECK(id=1), failures INTEGER NOT NULL, until_at INTEGER NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS throttle (id INTEGER PRIMARY KEY CHECK(id=1), failures INTEGER NOT NULL, until_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, data BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS blob_migration_meta (id INTEGER PRIMARY KEY CHECK(id=1));`);
   db.exec(`CREATE TABLE IF NOT EXISTS batch_reservations (operation_id TEXT NOT NULL, repo_path TEXT NOT NULL, ticket_id TEXT NOT NULL, state TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(operation_id,ticket_id));
     CREATE INDEX IF NOT EXISTS batch_reservation_lookup ON batch_reservations(repo_path,ticket_id,state,expires);
     CREATE INDEX IF NOT EXISTS batch_reservation_expiry ON batch_reservations(state,expires,operation_id);

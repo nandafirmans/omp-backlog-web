@@ -41,7 +41,7 @@ export interface BatchOperation {
   invalidated?: boolean; compacted?: boolean;
   rootIdentity?: { dev: number; ino: number; birthtimeMs: number };
   payloadHash: string; sourcePlanRevisionId: string | null; externalRevisions: Record<string, string>;
-  tickets: { key: string; id: string; markdown: string; dependencies: string[]; files?: { name: string; data: string }[]; revision?: string; stage?: string; dev?: number; ino?: number; birthtimeMs?: number }[];
+  tickets: { key: string; id: string; markdown: string; dependencies: string[]; files?: { name: string; hash: string }[]; revision?: string; stage?: string; dev?: number; ino?: number; birthtimeMs?: number }[];
 }
 export interface WorkspaceTurnReceipt {
   key: string;
@@ -61,7 +61,7 @@ export interface WorkspaceTurnReceipt {
   status: 'accepted' | 'complete' | 'failed';
   proposalSetId?: string;
   error?: string;
-  sourceContext?: { plan: PlanRevision | null; research: ResearchResult[]; preparedMessage: string; preparedImages: { type: 'image'; mimeType: string; data: string }[]; uploads: { name: string; data: string }[]; exploration?: string[] };
+  sourceContext?: { plan: PlanRevision | null; research: ResearchResult[]; preparedMessage: string; preparedImages: { type: 'image'; mimeType: string; data: string }[]; uploads: { name: string; hash: string }[]; exploration?: string[] };
   legacyContextUnavailable?: true;
 }
 

@@ -5,7 +5,7 @@ import type { Repo, Store } from './contracts';
 import type { DraftContext, DraftSnapshot } from './drafting-contracts';
 import { createWorkspaceDraft, discoverExecutionModels, handleDraftRequest, readDraftBody, workspaceDraftSnapshot } from './drafting';
 import { groupMembers, identity } from './process-identity';
-import { database, digest } from './store';
+import { database, digest, getBlob, putBlob, releaseBlobs } from './store';
 import { MAX_ATTACHMENTS_TOTAL } from './tickets';
 import { HttpError, json } from './http';
 import { researchRepository } from './agent-research';
@@ -198,7 +198,7 @@ async function connect(store: Store, repo: Repo, id: string): Promise<AgentWorks
         if (!receipt) throw new HttpError(409, 'Turn has no idempotency reservation');
         store.transaction(() => {
           const current = record(store, repo, id);
-          const acceptedTurn: WorkspaceTurnReceipt = { ...receipt, contextHash: turn.contextHash, contextVersion: current.version, acceptedAt: Date.now(), intent: turn.intent, ...(turn.strategy ? { strategy: turn.strategy } : {}), sourceWorkspaceId: id, sourcePlanRevisionId: current.currentPlanRevisionId, model: structuredClone(draft.model), thinking: draft.thinking, researchReferenceIds: current.researchReferences.map(reference => reference.id), userMessageIndex: draft.messages.length - 2, assistantMessageIndex: draft.messages.length - 1, status: 'accepted', sourceContext: { plan: structuredClone(current.planRevisions.find(plan => plan.id === current.currentPlanRevisionId) ?? null), research: structuredClone(current.researchResults), preparedMessage: turn.preparedMessage, preparedImages: turn.preparedImages, uploads: turn.uploads } };
+          const acceptedTurn: WorkspaceTurnReceipt = { ...receipt, contextHash: turn.contextHash, contextVersion: current.version, acceptedAt: Date.now(), intent: turn.intent, ...(turn.strategy ? { strategy: turn.strategy } : {}), sourceWorkspaceId: id, sourcePlanRevisionId: current.currentPlanRevisionId, model: structuredClone(draft.model), thinking: draft.thinking, researchReferenceIds: current.researchReferences.map(reference => reference.id), userMessageIndex: draft.messages.length - 2, assistantMessageIndex: draft.messages.length - 1, status: 'accepted', sourceContext: { plan: structuredClone(current.planRevisions.find(plan => plan.id === current.currentPlanRevisionId) ?? null), research: structuredClone(current.researchResults), preparedMessage: turn.preparedMessage, preparedImages: turn.preparedImages, uploads: turn.uploads.map(file => ({ name: file.name, hash: putBlob(store, file.bytes) })) } };
           current.acceptedTurns.push(acceptedTurn);
           // An accepted chat turn is already durable in messages. Clear the saved
           // composer so reconnect/reload starts with a blank draft, just like OMP CLI.
@@ -283,7 +283,7 @@ export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, requ
     const value = record(store, repo, id!);
     const upload = value.acceptedTurns.filter(turn => turn.userMessageIndex <= index).reverse().flatMap(turn => turn.sourceContext?.uploads ?? []).find(file => file.name === segments[7]);
     if (!upload) throw new HttpError(404, 'Attachment bytes were not retained with this conversation');
-    return new Response(Buffer.from(upload.data, 'base64'), { headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(upload.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'no-store' } });
+    return new Response(getBlob(store, upload.hash), { headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(upload.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'no-store' } });
   }
   if (segments.length === 8 && action === 'responses' && segments[7] === 'models' && request.method === 'POST') {
     const input = await payload(request, ['model']);
@@ -354,9 +354,11 @@ export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, requ
         await handleDraftRequest(store, repo, new Request('http://local/', { method: 'DELETE' }), ['api', 'repos', repo.id, 'drafts', draft.id], true);
         live.delete(operationKey);
       }
+      const hashes = [...record(store, repo, id!).acceptedTurns.flatMap(turn => turn.sourceContext?.uploads ?? []), ...batches.flatMap(op => op.tickets.flatMap(ticket => ticket.files ?? []))].map(file => file.hash);
       store.transaction(() => {
         for (const op of batches) database(store).query("DELETE FROM records WHERE kind='batchOperations' AND id=?").run(op.id);
         database(store).query("DELETE FROM records WHERE kind='agentWorkspaces' AND id=?").run(id!);
+        releaseBlobs(store, hashes);
       });
       store.notify();
       return json({ deleted: id });

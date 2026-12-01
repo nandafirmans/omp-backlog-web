@@ -7,10 +7,12 @@ import { closeStore, createStore, within } from './store';
 import { requestOrigin, parseRemoteOrigin } from './access';
 import { closeDrafts } from './drafting';
 import { settleResponseOperations } from './response-operations';
+import { migrateInlineAttachments } from './batch-publication';
 
 const appRoot = resolve(import.meta.dir, '..');
 const remoteOrigin = parseRemoteOrigin(process.env.OMP_BACKLOG_ORIGIN);
 const store = createStore();
+migrateInlineAttachments(store);
 if (within(appRoot, store.dataDir) || within(store.dataDir, appRoot)) throw new Error('Private application data must be outside the application source tree');
 const runtime = await createRuntime(store);
 const api = createApi(store, runtime, remoteOrigin);

@@ -143,10 +143,10 @@ async function generate(store: Store, repo: Repo, id: string, index: number, sou
   const uploads = new Map<string, string>();
   for (const item of prior.flatMap(item => item.sourceContext!.uploads)) {
     const previous = uploads.get(item.name);
-    if (previous !== undefined && previous !== item.data) throw new Error(`Multiple retained uploads named ${item.name} differ; their identity cannot be determined safely`);
-    uploads.set(item.name, item.data);
+    if (previous !== undefined && previous !== item.hash) throw new Error(`Multiple retained uploads named ${item.name} differ; their identity cannot be determined safely`);
+    uploads.set(item.name, item.hash);
   }
-  const batch = await previewBatch(store, repo, id, { version: source.version, acknowledgeStalePlan: true }, { responseIndex: index, set, uploads: [...uploads].map(([name, data]) => ({ name, data })) });
+  const batch = await previewBatch(store, repo, id, { version: source.version, acknowledgeStalePlan: true }, { responseIndex: index, set, uploads: [...uploads].map(([name, hash]) => ({ name, hash })) });
   await publishBatch(store, repo, id, batch.id, undefined, true);
   const value = workspace(store, repo, id); const op = value.responseOperations!.find(item => item.responseIndex === index)!;
   op.state = 'complete'; store.save('agentWorkspaces', value);

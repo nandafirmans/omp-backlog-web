@@ -578,7 +578,7 @@ async function prepare(draft: Draft, repo: Repo, request: Request): Promise<Prep
   const model = draft.snapshot.models.find(item => item.id === draft.snapshot.model?.id && item.provider === draft.snapshot.model?.provider);
   for (const [key, reference] of references) {
     const upload = reference.file ? new Uint8Array(await reference.file.arrayBuffer()) : null;
-    if (upload) uploads.push({ name: reference.file!.name, data: Buffer.from(upload.buffer, upload.byteOffset, upload.byteLength).toString('base64') });
+    if (upload) uploads.push({ name: reference.file!.name, bytes: upload });
     if (excludedKeys.has(key)) { contexts.push({ key, label: reference.label, status: 'excluded', detail: 'Explicitly excluded from this turn; retained as reference-only. Its bytes will not be sent.' }); continue; }
     try {
       const image = /\.(?:png|jpe?g|gif|webp)$/i.test(reference.label);

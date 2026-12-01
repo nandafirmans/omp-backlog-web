@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentWorkspaceRecord, ProposalSet } from './agent-workspace-contracts';
 import type { Repo } from './contracts';
-import { closeStore, createStore, digest } from './store';
-import { previewBatch, publishBatch, recoverBatch, inspectBatch } from './batch-publication';
+import { closeStore, createStore, database, digest, getBlob, putBlob } from './store';
+import { inspectBatch, migrateInlineAttachments, payloadHash, previewBatch, publishBatch, recoverBatch } from './batch-publication';
 import { responseOperations, acceptResponseOperation, settleResponseOperations } from './response-operations';
 import { eligible } from './runtime';
 import { reconcileTickets } from './tickets';
@@ -50,7 +50,7 @@ test('lost response and partial response-publication reconcile same IDs, depende
     let store = createStore(join(root, 'private'));
     try {
       store.save('repos', repo); store.save('agentWorkspaces', workspace);
-      const op = await previewBatch(store, repo, workspace.id, { version: workspace.version, acknowledgeStalePlan: true }, { responseIndex: 1, set, uploads: [{ name: 'sample.txt', data: Buffer.from('retained sample').toString('base64') }] });
+      const op = await previewBatch(store, repo, workspace.id, { version: workspace.version, acknowledgeStalePlan: true }, { responseIndex: 1, set, uploads: [{ name: 'sample.txt', hash: putBlob(store, Buffer.from('retained sample')) }] });
       await expect(publishBatch(store, repo, workspace.id, op.id, point => { if (point === 'renamed') throw new Error('backend interrupted after first rename'); }, true)).rejects.toThrow('backend interrupted');
       closeStore(store); store = createStore(join(root, 'private'));
       await reconcileTickets(store, true);
@@ -72,6 +72,37 @@ test('lost response and partial response-publication reconcile same IDs, depende
       expect(responseOperations(store, repo, workspace.id)[0]).toEqual(completed);
       expect(store.list('tickets')).toHaveLength(2);
       expect(store.list('runs')).toEqual([]);
+    } finally { closeStore(store); }
+  });
+});
+
+test('inline base64 uploads from older records move to blobs and an interrupted journal still recovers', async () => {
+  await fixture(async ({ root, repo, workspace, set }) => {
+    const store = createStore(join(root, 'private'));
+    try {
+      const sample = Buffer.from('retained sample');
+      store.save('repos', repo); store.save('agentWorkspaces', workspace);
+      const op = await previewBatch(store, repo, workspace.id, { version: workspace.version, acknowledgeStalePlan: true }, { responseIndex: 1, set, uploads: [{ name: 'sample.txt', hash: putBlob(store, sample) }] });
+      await expect(publishBatch(store, repo, workspace.id, op.id, point => { if (point === 'renamed') throw new Error('interrupted'); }, true)).rejects.toThrow('interrupted');
+      // Rewrite both records into the pre-blob shape: bytes inline as base64, journal hash over that shape.
+      const inline = [{ name: 'sample.txt', data: sample.toString('base64') }];
+      const legacyWorkspace = store.get('agentWorkspaces', workspace.id)!;
+      Object.assign(legacyWorkspace.acceptedTurns[0]!.sourceContext!, { uploads: inline });
+      const legacyOp = store.get('batchOperations', op.id)!;
+      for (const ticket of legacyOp.tickets) Object.assign(ticket, { files: inline });
+      legacyOp.payloadHash = payloadHash(legacyOp);
+      store.save('agentWorkspaces', legacyWorkspace); store.save('batchOperations', legacyOp);
+      database(store).exec('DELETE FROM blobs');
+
+      migrateInlineAttachments(store);
+      migrateInlineAttachments(store);
+      const upload = store.get('agentWorkspaces', workspace.id)!.acceptedTurns[0]!.sourceContext!.uploads[0]!;
+      expect(upload).toEqual({ name: 'sample.txt', hash: digest(sample) });
+      expect(Buffer.from(getBlob(store, upload.hash)).equals(sample)).toBe(true);
+      expect(store.get('batchOperations', op.id)!.tickets.every(ticket => ticket.files?.[0]?.hash === digest(sample))).toBe(true);
+      expect((await inspectBatch(store, repo, workspace.id, op.id)).safeToResume).toBe(true);
+      await recoverBatch(store, repo, workspace.id, op.id);
+      expect(store.list('tickets').every(ticket => ticket.attachments[0]?.hash === digest(sample))).toBe(true);
     } finally { closeStore(store); }
   });
 });
