@@ -1,4 +1,4 @@
-import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, FloppyDiskIcon } from '@phosphor-icons/react';
+import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, FloppyDiskIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'antd';
 import { Link } from 'react-router';
@@ -54,19 +54,25 @@ export default function BlockedRecovery({ repo, ticket, run, api, disabled, exec
     });
   }
 
-  return <section className="detail-section blocked-recovery" aria-label="Blocked ticket recovery">
+  return <section className="blocked-recovery" aria-label="Blocked ticket recovery">
     {context}
-    <h3>Blocker recovery</h3>
+    <h3 className="ticket-execution-heading"><WarningCircleIcon size={16} aria-hidden="true" />Blocker recovery</h3>
     <p className="muted">Source: <Link to={`/runs/${encodeURIComponent(run.id)}`}>blocked run · {run.revision.slice(0, 10)}</Link>{run.revision !== ticket.revision && ' · Older requirements; reconcile against current criteria.'}</p>
     <h4>Why blocked</h4><p className="recovery-text">{run.blockerDetails?.prerequisite ?? run.blocker ?? 'Not recorded.'}</p>
     <h4>Recommended fix · agent suggestion</h4><p className="recovery-text">{run.blockerDetails?.unblock ?? 'Review the legacy blocker above.'}</p>
-    <RecoveryHistory run={run} />
-    <details><summary>Attempts, checks &amp; partial work</summary>
-      <h4>What was tried · agent report</h4><p className="recovery-text">{run.blockerDetails?.attempted ?? 'Not reported. Inspect the source run before repeating any action.'}</p>
-      <h4>Permission needed · agent report</h4><p className="recovery-text">{run.blockerDetails?.permission ?? 'Not reported; no additional permission granted.'}</p>
-      <h4>What will be checked</h4><p className="recovery-text">{run.blockerDetails?.verification ?? 'Recheck the prerequisite and original acceptance criteria using permitted checks.'}</p>
-      <h4>Partial evidence · not inherited passes</h4>{run.evidence.length ? <ul className="evidence-list">{run.evidence.map((item, index) => <li key={index} className="recovery-text">{item}</li>)}</ul> : <p>No partial criterion evidence reported.</p>}
-      <h4>Recorded workspace changes</h4><pre className="recovery-text" tabIndex={0}>{run.changedFiles || 'No recorded paths. This does not prove a clean workspace.'}</pre>
+    {run.lifecycle?.recoveryHistory?.length ? <details className="run-record">
+      <summary>Autonomous recovery history</summary>
+      <div className="run-record-body"><RecoveryHistory run={run} /></div>
+    </details> : null}
+    <details className="run-record"><summary>Attempts, checks &amp; partial work</summary>
+      <div className="run-record-body">
+        {run.lifecycle?.exception && run.lifecycle.exception !== run.blocker && run.lifecycle.exception !== run.blockerDetails?.prerequisite && <><h4>Lifecycle exception</h4><p className="recovery-text">{run.lifecycle.exception}</p></>}
+        <h4>What was tried · agent report</h4><p className="recovery-text">{run.blockerDetails?.attempted ?? 'Not reported. Inspect the source run before repeating any action.'}</p>
+        <h4>Permission needed · agent report</h4><p className="recovery-text">{run.blockerDetails?.permission ?? 'Not reported; no additional permission granted.'}</p>
+        <h4>What will be checked</h4><p className="recovery-text">{run.blockerDetails?.verification ?? 'Recheck the prerequisite and original acceptance criteria using permitted checks.'}</p>
+        <h4>Partial evidence · not inherited passes</h4>{run.evidence.length ? <ul className="evidence-list">{run.evidence.map((item, index) => <li key={index} className="recovery-text">{item}</li>)}</ul> : <p>No partial criterion evidence reported.</p>}
+        <h4>Recorded workspace changes</h4><pre className="recovery-text" tabIndex={0}>{run.changedFiles || 'No recorded paths. This does not prove a clean workspace.'}</pre>
+      </div>
     </details>
     {repo.handoff && <p className="warning-text">Recovery can be saved; execution remains blocked by workspace reconciliation. Close this panel to review the project’s New starts blocked notice.</p>}
     <p className="muted">Save instructions separately from requirements. Saving neither approves nor starts work. No secrets; suggestions cannot override repository policy. Maximum 8,000 characters.</p>

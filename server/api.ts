@@ -310,7 +310,7 @@ export function createApi(store: Store, runtime: Runtime, remoteOrigin?: string)
         else if (action === 'retry') { if (ticket.status === 'blocked') throw new HttpError(409, 'Review recovery instructions on the blocked ticket before retrying'); if (!['failed', 'interrupted', 'draft'].includes(ticket.status)) throw new HttpError(409, 'This ticket cannot be retried'); if (ticket.error) throw new HttpError(400, ticket.error); ticket.approvedRevision = ticket.revision; ticket.status = 'ready';
           // The gate holds this ticket's own partial work; let only its retry build on it.
           const repo = store.get('repos', ticket.repoId);
-          if (repo?.handoff?.files.length && ticket.runId && repo.handoff.runId === ticket.runId && repo.completion?.mode !== 'autonomous') store.save('repos', { ...repo, handoff: { ...repo.handoff, continueTicketId: ticket.id } });
+          if (repo?.handoff?.files.length && ticket.runId && repo.handoff.runId === ticket.runId) store.save('repos', { ...repo, handoff: { ...repo.handoff, continueTicketId: ticket.id } });
         }
         else if (action === 'done' || action === 'changes') {
           const run = ticket.runId ? store.get('runs', ticket.runId) : undefined;

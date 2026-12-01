@@ -297,7 +297,7 @@ The backend must:
 - Record provider errors as execution failures even if the original prompt command was admitted successfully.
 - Keep process lifecycle separate from ticket outcome.
 
-Configure goal.continuationModes to include rpc through an application-owned launch overlay, not by modifying global OMP settings. This covers rpc and rpc-ui.
+Use an application-owned launch overlay rather than modifying global OMP settings. Human-reviewed runs configure `goal.continuationModes` to include `rpc` (covering both `rpc` and `rpc-ui`); autonomous runs disable native goals.
 
 Only one mechanism owns each level of continuation:
 
@@ -359,7 +359,7 @@ These checks establish the exercised scenarios, not sandboxing or universal prov
 
 Status: partially implemented; delivery boundaries below. Section 11 expands the verification and workflow adoption scope.
 
-Keep the existing ownership model: scheduler selects tickets; native OMP goal mode continues within one ticket. No additional `/loop` or mandatory completion skill. Preserve revision guards, fixed lifetime limits and explicit interrupted retry. Human acceptance remains default; section 12 adds the separately authorized exact-candidate autonomous path.
+Keep the existing ownership model: the scheduler selects tickets; native OMP goals continue work within human-reviewed tickets. No additional `/loop` or mandatory completion skill. Preserve revision guards, fixed lifetime limits and explicit interrupted retry. Human acceptance remains default; section 12 describes the separately authorized prompt-driven autonomous path.
 
 Implement in this priority order:
 
@@ -533,6 +533,7 @@ Authorized implementation extends the existing OMP scheduler, not Cursor/Codex e
 
 - Separate revisioned Completion policy, Human review by default; explicit owner commissioning binds actual recipe bytes/argv, reviewer choice and bounded corrections/recovery. Start permission remains independent. Disabling revokes future autonomous phases, while pausing new starts leaves admitted work running.
 - Clean baseline → author criterion reports/exact path declaration → stopped owned author → immutable candidate → actual commissioned host command → fresh restricted nonauthor review → bounded original-session correction if demonstrated findings → guarded local CAS publication → stopped-work host Done.
+- Autonomous implementation and authorized correction/recovery use explicit prompts with native goal mode disabled. The host still owns correction limits, exact-candidate re-verification and fresh reviewer sessions.
 - One slot per attempt and fixed whole-attempt deadline/cumulative tokens across its roles. Independent repositories may own separate slots. Host receipts, author claims and independent review judgments remain distinct. Missing checks, stale recipe/candidate/requirements, identity mismatch, inconclusive review or exhausted bounds cannot publish.
 - One shared recovery allowance covers narrow `incomplete_verification` continuation and host-reproduced, scoped engineering blockers. Both resume the original author within original limits. No general install/setup repair, credential invention, or automatic interrupted mutation replay is authorized.
 - Durable publication intent recognizes the existing exact commit after crash, preserves unrelated staging/foreign locks and does not duplicate commits. Verified no-op Done creates no empty commit. Existing handoff gates are never implicitly cleared.

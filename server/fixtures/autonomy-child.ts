@@ -2,21 +2,22 @@
 import { appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { FrameDecoder, type Frame } from '../rpc';
+import { FrameDecoder, object, type Frame } from '../rpc';
 import type { Ticket } from '../contracts';
 const args = process.argv.slice(2);
 const argument = (name: string) => args[args.indexOf(name) + 1]!;
 const configPath = argument('--fixture-config');
-const config = JSON.parse(await readFile(configPath, 'utf8')) as { scenario?: string; goalCompletes?: boolean; forgetFirstAttemptFile?: boolean; tokens?: number; repairTokens?: number; holdAuthor?: boolean; holdReview?: boolean; authorBarrier?: boolean; recoveryBarrier?: boolean };
+const config = JSON.parse(await readFile(configPath, 'utf8')) as { scenario?: string; forgetFirstAttemptFile?: boolean; misreportOnce?: boolean; tokens?: number; repairTokens?: number; holdAuthor?: boolean; holdReview?: boolean; authorBarrier?: boolean; recoveryBarrier?: boolean };
 if (args.includes('--version')) { console.log(config.scenario === 'unrecognized-version' ? 'not-a-version' : 'omp/18.18.1'); process.exit(0); }
 const reviewer = args.includes('--no-tools');
 const standard = !reviewer && argument('--append-system-prompt').includes('Engineering mode: standard.');
 if (reviewer && args.includes('--append-system-prompt')) throw new Error('Restricted reviewer must not receive author engineering system instructions');
 const directory = reviewer ? dirname(argument('--session-dir')) : dirname(argument('--config'));
+const goalEnabled = !reviewer && object(object(Bun.YAML.parse(await readFile(argument('--config'), 'utf8'))).goal).enabled === true;
 const ticket = reviewer ? null : JSON.parse(await readFile(join(directory, 'ticket.json'), 'utf8')) as Ticket;
 const sessionFile = args.includes('--resume') ? argument('--resume') : join(argument('--session-dir'), 'fixture-session.json');
 await mkdir(dirname(sessionFile), { recursive: true });
-const session: { id: string; model: string; turns: number; authorFiles: string[]; messages?: Record<string, unknown>[]; goal?: 'active' | 'paused' | 'complete' } = args.includes('--resume') ? JSON.parse(await readFile(sessionFile, 'utf8')) : { id: crypto.randomUUID(), model: args.includes('--model') ? argument('--model') : 'fixture/author', turns: 0, authorFiles: [] };
+const session: { id: string; model: string; turns: number; authorFiles: string[]; messages?: Record<string, unknown>[]; goal?: 'active' | 'paused' } = args.includes('--resume') ? JSON.parse(await readFile(sessionFile, 'utf8')) : { id: crypto.randomUUID(), model: args.includes('--model') ? argument('--model') : 'fixture/author', turns: 0, authorFiles: [] };
 if (!reviewer && !args.includes('--resume')) session.authorFiles = await readFile(join(process.cwd(), 'proof.txt'), 'utf8') === 'verified\n' ? [] : ['proof.txt'];
 await writeFile(sessionFile, JSON.stringify(session));
 const log = (event: Record<string, unknown>) => appendFile(`${configPath}.events`, JSON.stringify({ ...event, pid: process.pid, sessionId: session.id, reviewer }) + '\n');
@@ -30,6 +31,9 @@ let invocationReads = 0;
 let reviewerTools: { name: string }[] = [];
 const host = (id: string, toolName: string, value: unknown) => send({ type: 'host_tool_call', id, toolName, arguments: value });
 let authorReleased = false;
+let misreported = false;
+let forgotResult = false;
+const submitResult = (files: string[]) => host('result', 'backlog_result', { revision: ticket!.revision, status: 'complete', files, evidence: ticket!.criteria.map(criterion => ({ criterion, evidence: 'Synthetic author wrote/read proof.txt: verified.' })) });
 let recoveryReleased = false;
 const engineering = config.scenario?.startsWith('engineering-') === true;
 const hostFailure = config.scenario?.startsWith('engineering-host-') === true;
@@ -44,7 +48,6 @@ const finishAuthor = async () => {
     return;
   }
   session.turns++;
-  if (config.goalCompletes) session.goal = 'complete';
   if (config.forgetFirstAttemptFile && session.turns === 1) {
     await writeFile(join(process.cwd(), 'extra.txt'), 'first attempt\n');
     session.authorFiles = [...session.authorFiles, 'extra.txt'];
@@ -57,7 +60,8 @@ const finishAuthor = async () => {
   if (config.holdAuthor) { await writeFile(join(process.cwd(), 'proof.txt'), 'partial'); return; }
   const broken = engineering && (session.turns === 1 || config.scenario === 'engineering-repeated' || config.scenario === 'engineering-cosmetic');
   if (config.scenario !== 'noop') {
-    const proof = broken ? config.scenario === 'engineering-cosmetic' && session.turns > 1 ? 'broken \n' : 'broken\n' : 'verified\n';
+    const proof = broken ? config.scenario === 'engineering-cosmetic' && session.turns > 1 ? 'broken \n' : 'broken\n'
+      : config.forgetFirstAttemptFile && session.turns > 1 ? 'verified\n\n' : 'verified\n';
     await writeFile(join(process.cwd(), 'proof.txt'), proof);
     if (config.scenario?.startsWith('engineering-artifact-') && session.turns === 1) await unlink(join(process.cwd(), 'proof.txt'));
     await log({ event: 'proof-written', turn: session.turns, proof });
@@ -88,7 +92,7 @@ const finishAuthor = async () => {
 send({ type: 'ready', protocolVersion: 1, supportedProtocolVersions: [1, 2], maxFrameBytes: 1024 * 1024, maxReassembledFrameBytes: 64 * 1024 * 1024 });
 for await (const line of createInterface({ input: process.stdin })) {
   const frame = decoder.decode(Buffer.from(line)); if (!frame) continue;
-  await log({ event: 'command', command: frame.type, op: frame.op, ...(frame.type === 'set_host_tools' && Array.isArray(frame.tools) ? { tools: frame.tools.map(tool => tool.name) } : {}), ...(frame.type === 'goal' && frame.op === 'create' ? { objective: frame.objective } : {}) });
+  await log({ event: 'command', command: frame.type, op: frame.op, ...(frame.type === 'set_host_tools' && Array.isArray(frame.tools) ? { tools: frame.tools.map(tool => tool.name) } : {}) });
   const respond = (data: Record<string, unknown> = {}) => send({ type: 'response', id: frame.id, success: true, data });
   if (frame.type === 'negotiate_protocol') respond({ protocolVersion: 2 });
   else if (frame.type === 'get_state') respond({ sessionId: session.id, sessionFile, isSettled: settled, hasPendingAsyncWork: false, dumpTools: reviewer ? config.scenario === 'reviewer-startup-tools' ? [{ name: 'bash' }] : reviewerTools : config.scenario === 'disabled-plugin' ? [] : [{ name: 'task' }], goal: reviewer ? config.scenario === 'reviewer-startup-goal' ? { enabled: true } : null : session.goal ? { enabled: session.goal === 'active', goal: { status: session.goal } } : null, model: { provider: session.model.split('/')[0], id: session.model.split('/').slice(1).join('/') }, thinkingLevel: thinking, autoCompactionEnabled: compaction });
@@ -146,9 +150,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       try { reviewNumber = Number(await readFile(`${configPath}.reviews`, 'utf8')); } catch { reviewNumber = 0; }
       reviewNumber++; await writeFile(`${configPath}.reviews`, String(reviewNumber));
       host('diff', 'candidate_diff', {});
-    }
+    } else if (config.scenario === 'no-result' || config.scenario === 'no-result-once' && !forgotResult) {
+      forgotResult = true;
+      settled = true;
+      send({ type: 'session_settled' });
+    } else if (!goalEnabled && config.scenario !== 'missing-invocation') await finishAuthor();
   } else if (frame.type === 'goal') {
-    if (reviewer || frame.op === 'create' && String(frame.objective).startsWith('/skill:')) throw new Error('Native goals must not initialize the engineering router');
+    if (!goalEnabled || frame.op === 'create' && String(frame.objective).startsWith('/skill:')) throw new Error('Unexpected native goal command');
     // OMP 19.1 semantics: only a paused goal resumes; create refuses while one is active or paused.
     if (frame.op === 'resume' && session.goal !== 'paused') { send({ type: 'response', id: frame.id, success: false, error: 'No paused goal to resume.' }); continue; }
     if (frame.op === 'create' && (session.goal === 'active' || session.goal === 'paused')) { send({ type: 'response', id: frame.id, success: false, error: 'Resume or drop the paused goal before creating another.' }); continue; }
@@ -173,8 +181,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       else send({ type: 'extension_ui_request', id: 'bypass-held', method: 'input', title: 'Rejected bypass; wait for operator' });
       continue;
     }
+    if (frame.isError === true && frame.id === 'result' && config.misreportOnce) { await log({ event: 'host-rejected', id: frame.id, message: JSON.stringify(frame.result) }); submitResult(session.authorFiles); continue; }
     if (frame.isError === true) { await log({ event: 'host-rejected', id: frame.id }); settled = true; send({ type: 'session_settled' }); continue; }
-    if (frame.id === 'evidence') host('result', 'backlog_result', { revision: ticket!.revision, status: 'complete', files: config.forgetFirstAttemptFile && session.turns > 1 ? session.authorFiles.filter(path => path !== 'extra.txt') : session.authorFiles, evidence: ticket!.criteria.map(criterion => ({ criterion, evidence: 'Synthetic author wrote/read proof.txt: verified.' })) });
+    if (frame.id === 'evidence') {
+      const files = config.forgetFirstAttemptFile && session.turns > 1 ? session.authorFiles.filter(path => path !== 'extra.txt') : session.authorFiles;
+      submitResult(config.misreportOnce && !misreported ? (misreported = true, files.filter(path => path !== 'proof.txt')) : files);
+    }
     else if (frame.id === 'result') { if (config.scenario === 'blocked' || config.scenario === 'recovery' && session.turns === 1 || engineering && !hostFailure && session.turns === 1 || config.scenario === 'engineering-chain' && session.turns === 2) continue; settled = true; send({ type: 'session_settled' }); }
     else if (frame.id === 'diff') host('source', 'candidate_source', { path: 'proof.txt' });
     else if (frame.id === 'source') {

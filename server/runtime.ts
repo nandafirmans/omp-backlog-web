@@ -11,7 +11,7 @@ import { assertVerifiedCriteria, recordEvidence } from './evidence';
 import { redactTranscript, RunConversation, settleConversation, transcriptValue } from './transcript';
 import { blockerDetails, classifyEngineeringFailure, engineeringBlockerCategory, missingAuthoredArtifact, recoveryAllowance, recoveryCategory, recoveryContext, recoveryDiagnostic, recoveryFingerprint, recoveryObjective, repairReserve } from './recovery';
 import { resolveRunConfiguration, sampleRunState } from './execution';
-import { assertCandidate, captureBaseline, captureCandidate, publishCandidate, recipeIdentity, reconcilePublication, verifyCandidate } from './autonomy';
+import { assertCandidate, captureBaseline, captureCandidate, captureLeftover, publishCandidate, recipeIdentity, reconcilePublication, verifyCandidate } from './autonomy';
 import { reviewCandidate } from './autonomy-review';
 import { assertEngineeringWorkflow, ENGINEERING_AUTHORITY, observeEngineeringInvocation, PSTACK_ENGINEERING, STANDARD_ENGINEERING } from './engineering';
 import { assertWorkspaceIdentity, claimedWorkspaceConflict } from './workspace-identity';
@@ -44,6 +44,8 @@ interface Execution {
   abort: AbortController;
   phaseWork: Promise<boolean> | null;
   continuation?: string;
+  /** One same-session reminder per attempt when the author settles without backlog_result. */
+  reminded?: boolean;
   /** Operator-requested compaction in flight; settlement waits so the brief idle gap is not read as completion. */
   compacting?: boolean;
 }
@@ -107,8 +109,8 @@ export async function inspectWorkspaceHandoff(repo: Repo, runId: string | null =
 
 export function eligible(store: Store, repo: Repo, ticket: Ticket) {
   if (ticket.creationHold || batchInactive(store, repo.path, ticket.id)) return false;
-  // Request changes lets only the ticket whose run left the changes continue on them; everything else stays gated.
-  const continuing = !!repo.handoff && repo.handoff.continueTicketId === ticket.id && repo.completion?.mode !== 'autonomous';
+  // Request changes / Retry lets only the ticket whose run left the changes continue on them; everything else stays gated.
+  const continuing = !!repo.handoff && repo.handoff.continueTicketId === ticket.id;
   if (repo.mode === 'paused' || (repo.handoff && !continuing) || ticket.removed || ticket.error || ticket.criteria.length === 0) return false;
   if (ticket.status !== 'ready' && ticket.status !== 'draft') return false;
   if (repo.mode === 'approved' && ticket.approvedRevision !== ticket.revision) return false;
@@ -244,6 +246,30 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     execution.run.changedFiles = [paths.length ? paths.map((path) => JSON.stringify(path)).join('\n') : 'No changed files observed.', stat, staged && `Staged changes:\n${staged}`].filter(Boolean).join('\n');
   }
 
+  /** Remember exactly what an unpublished Autonomous run left, so Retry can continue only on untouched leftovers. */
+  async function snapshotLeftover(run: Run, repo: Repo) {
+    if (!run.lifecycle || run.lifecycle.publication || !repo.git) return;
+    // No snapshot just means Retry cannot continue; the operator gate still applies.
+    run.lifecycle.leftover = await captureLeftover(store, repo, run.lifecycle.baseline).catch(() => undefined);
+  }
+
+  /** Original baseline for an Autonomous Retry on its own leftovers, or undefined after recording why it cannot continue. */
+  async function continuedBaseline(repo: Repo, handoff: NonNullable<Repo['handoff']>, ticketId: string) {
+    const source = handoff.runId ? store.get('runs', handoff.runId) : undefined;
+    const life = source?.ticketId === ticketId ? source.lifecycle : undefined;
+    let refusal = 'the failed run left no Autonomous snapshot of its files';
+    if (life?.leftover && !life.publication) {
+      try {
+        const leftover = await captureLeftover(store, repo, life.baseline);
+        if (leftover.tree === life.leftover.tree) return { baseline: life.baseline, leftover };
+        refusal = 'files changed after the failed run stopped';
+      } catch (error) { refusal = message(error); }
+    }
+    const current = store.get('repos', repo.id);
+    if (current?.handoff?.id === handoff.id) store.save('repos', { ...current, handoff: { ...current.handoff, continueTicketId: undefined, reason: `Retry cannot continue on the leftover files: ${redact(refusal)}. Use Review & commit to keep them or Discard selected to drop them, then recheck.` } });
+    return undefined;
+  }
+
   async function processGone(run: Run) {
     if (!run.pid) return true;
     return (await groupMembers(run.pid)).length === 0;
@@ -278,8 +304,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
             }
             }).catch(() => {});
           }
-          // Both commands are best effort; shutdown below is mandatory even if the command channel failed.
-          await execution.rpc.command('goal', { op: 'pause' }, 3_000).catch(() => {});
+          if (!execution.run.lifecycle) await execution.rpc.command('goal', { op: 'pause' }, 3_000).catch(() => {});
           await execution.rpc.command('abort', {}, 5_000).catch(() => {});
           const code = await execution.rpc.shutdown();
           if (status === 'needs_review' && code !== 0) {
@@ -289,12 +314,19 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         }
         if (!await processGone(execution.run)) throw new Error('OMP child work still exists; resolve surviving process group before scheduling another ticket');
         if (status === 'needs_review' && execution.failed) { status = 'failed'; error = execution.failed; }
+        if (status !== 'paused' && status !== 'done') await snapshotLeftover(execution.run, execution.repo);
         await captureChanges(execution, status !== 'paused').catch((cause: unknown) => {
           execution.run.changedFiles = `Could not inspect final changes: ${message(cause)}`;
           const current = store.get('repos', execution.repo.id);
           if (current?.git) store.save('repos', { ...current, handoff: { id: crypto.randomUUID(), runId: execution.run.id, detected: Date.now(), files: [], reason: 'Final Git inspection failed. Restore Git/repository access and explicitly recheck workspace before new work.' } });
           if (status === 'needs_review') { status = 'failed'; error = execution.run.changedFiles; }
         });
+        if (status === 'done' && execution.run.lifecycle?.publication && store.get('repos', execution.repo.id)?.handoff?.continueTicketId === execution.run.ticketId) {
+          // Host publication of the continued leftovers is the reviewed commit; recheck like Review & commit does.
+          const handoff = await inspectWorkspaceHandoff(execution.repo, execution.run.id);
+          const current = store.get('repos', execution.repo.id);
+          if (current) store.save('repos', { ...current, handoff });
+        }
         for (const entry of execution.run.conversation ?? []) if (entry.kind === 'agent' && entry.state === 'running') transcript(execution, `\nAgent: ${entry.text}\n`);
         const stderr = execution.conversation.text('system', 'stderr');
         if (stderr) transcript(execution, stderr);
@@ -414,7 +446,8 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     lifecycle.phase = allowance === 'recoveries' ? 'recovering' : 'correcting';
     lifecycle.verificationFloor = lifecycle.verification.length;
     lifecycle.reviewFloor = lifecycle.reviews.length;
-    execution.result = null; run.verification = []; run.evidence = []; run.blocker = null; delete run.blockerDetails; delete lifecycle.candidate;
+    if (lifecycle.candidate) lifecycle.previousCandidate = lifecycle.candidate;
+    execution.result = null; execution.reminded = false; run.verification = []; run.evidence = []; run.blocker = null; delete run.blockerDetails; delete lifecycle.candidate;
     persist(execution);
     guard(execution);
     record.state = 'dispatched'; record.started = Date.now(); persist(execution);
@@ -437,7 +470,8 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     await freshAuthority(execution);
     const denied = recoveryAllowance(run, 'recoveries', record.diagnosticFingerprint);
     if (denied) { record.state = 'needs_assistance'; record.category = recoveryCategory(denied); record.finished = Date.now(); persist(execution); throw new Error(denied); }
-    lifecycle.candidate = await captureCandidate(store, repo, lifecycle.baseline, lifecycle.authorFiles);
+    lifecycle.candidate = await captureCandidate(store, repo, lifecycle.baseline, lifecycle.authorFiles, lifecycle.previousCandidate);
+    lifecycle.authorFiles = lifecycle.candidate.files;
     record.candidateTree = lifecycle.candidate.tree;
     persist(execution);
     const receipt = await verifyCandidate(store, repo, run, execution.abort.signal, () => guard(execution));
@@ -473,7 +507,6 @@ export async function createRuntime(store: Store): Promise<Runtime> {
       if (reserve) throw new Error(reserve);
       const rpc = execution.rpc;
       execution.rpc = null;
-      await rpc.command('goal', { op: 'pause' }, 3000).catch(() => {});
       if (await rpc.shutdown() !== 0) throw new Error('Author did not shut down cleanly');
     }
     if (!await processGone(execution.run)) throw new Error('Author child work still exists');
@@ -493,7 +526,8 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     if (!resumeHost) {
       await authorStopped(execution);
       await freshAuthority(execution);
-      lifecycle.candidate = await captureCandidate(store, repo, lifecycle.baseline, lifecycle.authorFiles);
+      lifecycle.candidate = await captureCandidate(store, repo, lifecycle.baseline, lifecycle.authorFiles, lifecycle.previousCandidate);
+      lifecycle.authorFiles = lifecycle.candidate.files;
       for (const record of lifecycle.recoveryHistory ?? []) {
         if (record.state === 'dispatched' && record.allowance !== 'read_retry') record.workPerformed = redact(run.evidence.join('\n')).slice(0, 8000);
       }
@@ -590,7 +624,15 @@ export async function createRuntime(store: Store): Promise<Runtime> {
       if (state.isSettled !== true || state.hasPendingAsyncWork === true) return;
       await execution.hostWork;
       if (execution.failed) { await stop(execution, 'failed', execution.failed); return; }
-      if (!execution.result) { await stop(execution, 'failed', 'OMP settled without a valid backlog_result submission; no completion was inferred'); return; }
+      if (!execution.result && !execution.reminded) {
+        // A forgotten report call is cheaper to nudge once than to fail and retry the whole ticket.
+        execution.reminded = true;
+        transcript(execution, '\nHost: author settled without backlog_result; sent one reminder.\n');
+        persist(execution);
+        await execution.rpc.command('prompt', { message: 'You stopped without submitting backlog_result, so nothing was recorded. Do not start new work. If the ticket is finished, call backlog_result now with status "complete"' + (execution.run.lifecycle ? ', the exact files array' : '') + ' and evidence for every criterion; otherwise call it with status "blocked" and the blocker details. This is the only reminder.' });
+        return;
+      }
+      if (!execution.result) { await stop(execution, 'failed', 'OMP settled without a valid backlog_result submission after one reminder; no completion was inferred'); return; }
       execution.run.evidence = execution.result.evidence;
       execution.run.blocker = execution.result.blocker;
       if (execution.run.lifecycle && execution.result.status === 'complete') {
@@ -684,13 +726,20 @@ export async function createRuntime(store: Store): Promise<Runtime> {
             if (execution.run.lifecycle) {
               const files = object(frame.arguments).files;
               if (!Array.isArray(files) || files.length > 500 || files.some(path => typeof path !== 'string' || !path || path.length > 1000) || new Set(files).size !== files.length) throw new Error('Autonomous results require the exact authored file list (files), including deletions; use [] for no-op');
+              if (result.status === 'complete') {
+                // Bounce a wrong manifest to the live author instead of failing the run after it exits.
+                const { lifecycle } = execution.run;
+                await captureCandidate(store, execution.repo, lifecycle.baseline, files as string[], lifecycle.previousCandidate).catch((error: unknown) => {
+                  throw new Error(`Report not recorded: ${message(error)}. Fix the files array to list every path changed since this run started (across all attempts, including deletions) and call backlog_result again.`);
+                });
+              }
               execution.run.lifecycle.authorFiles = files as string[];
             }
             execution.result = result;
             execution.run.evidence = result.evidence;
             execution.run.blocker = result.blocker;
             execution.run.blockerDetails = result.details;
-            response = result.status === 'blocked' ? 'Blocker recorded. Host will stop goal continuation; do not complete an unmet goal.' : execution.run.lifecycle ? 'Author report recorded, not Done. Settle now; the host independently verifies, reviews and publishes. You have no commit authority.' : 'Result recorded for human review, not marked Done. Complete your achieved goal and settle; do not start another ticket.';
+            response = result.status === 'blocked' ? 'Blocker recorded. The host will stop this worker; do not claim completion.' : execution.run.lifecycle ? 'Author report recorded, not Done. Settle now; the host independently verifies, reviews and publishes. You have no commit authority.' : 'Result recorded for human review, not marked Done. Complete your achieved goal and settle; do not start another ticket.';
           } else throw new Error('Unknown host tool');
           execution.conversation.hostResult(frame, response);
           persist(execution);
@@ -708,7 +757,8 @@ export async function createRuntime(store: Store): Promise<Runtime> {
             execution.run.lifecycle!.phase = 'verifying';
             persist(execution);
             queueMicrotask(() => {
-              execution.phaseWork = incomplete ? recoverIncompleteVerification(execution) : recoverBlockedEngineering(execution, record);
+              // Without goal mode the author can report before launch setup finishes; never stop it mid-setup.
+              execution.phaseWork = execution.initialized.then(() => incomplete ? recoverIncompleteVerification(execution) : recoverBlockedEngineering(execution, record));
               void execution.phaseWork.catch(error => fail(execution, message(error))).finally(() => { execution.phaseWork = null; });
             });
           } else {
@@ -773,7 +823,8 @@ export async function createRuntime(store: Store): Promise<Runtime> {
       await assertWorkspaceIdentity(repo, run.workspace);
       if (closed || !owns(execution) || execution.stopping) throw new Error('Execution ownership changed before launch');
       if (run.lifecycle) guard(execution);
-      if (run.lifecycle && !resume) await assertCandidate(store, repo, run.lifecycle.baseline);
+      // A continued Retry starts from its verified leftovers, a fresh run from the clean baseline.
+      if (run.lifecycle && !resume) await assertCandidate(store, repo, run.lifecycle.previousCandidate ?? run.lifecycle.baseline);
       const directory = privateDir(store, run.id);
       await mkdir(directory, { recursive: true, mode: 0o700 });
       await chmod(directory, 0o700);
@@ -782,7 +833,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         await writeFile(join(directory, 'ticket.json'), JSON.stringify(ticket), { mode: 0o600 });
       }
       const overlay = join(directory, 'config.yml');
-      await writeFile(overlay, 'goal:\n  enabled: true\n  continuationModes:\n    - rpc\n', { mode: 0o600 });
+      await writeFile(overlay, run.lifecycle ? 'goal:\n  enabled: false\n  continuationModes: []\n' : 'goal:\n  enabled: true\n  continuationModes:\n    - rpc\n', { mode: 0o600 });
       const args = ['--mode', 'rpc-ui', '--config', overlay, '--session-dir', join(directory, 'sessions'), '--no-pty', '--append-system-prompt', `${ENGINEERING_AUTHORITY}\n\n${engineeringInstructions}`];
       if (!resume && settings.model) args.push('--model', settings.model);
       if (resume) {
@@ -824,6 +875,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
       readRecovered(execution, 'get_state');
       if (typeof state.sessionId !== 'string' || typeof state.sessionFile !== 'string') throw new Error('OMP did not expose a durable session identity');
       if (resume && state.sessionId !== run.sessionId) throw new Error('OMP resumed a different session; refusing continuation');
+      if (run.lifecycle && state.goal) throw new Error('Autonomous author must start without a native goal');
       if (engineeringMode === 'pstack') {
         await assertEngineeringWorkflow(rpc, state);
         transcript(execution, 'Pstack preflight: OMP exposed native skill:poteto-mode and skill:pstack-pi commands and task tool. Discovery is availability, not proof a playbook was followed.\n');
@@ -858,7 +910,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
       }
       // Reattached goals cache their pre-goal tool list before RPC host tools exist.
       // Explicit pause clears that cached presentation before registration/resume.
-      if (resume) await rpc.command('goal', { op: 'pause' });
+      if (resume && !run.lifecycle) await rpc.command('goal', { op: 'pause' });
       await rpc.command('set_host_tools', { tools: [{
         name: 'backlog_result', label: 'Submit ticket evidence', loadMode: 'essential',
         description: 'Submit observed criterion-by-criterion evidence for the single selected ticket, or record an investigated blocker. This never marks a ticket Done.',
@@ -910,7 +962,8 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         ...(repo.handoff?.continueTicketId === ticket.id ? ['The working tree still holds the uncommitted changes from your previous attempt at this ticket. Inspect them, then build on them; do not discard or reset them.'] : []),
         ...recoveryObjective(run),
         run.lifecycle ? 'On completion submit backlog_result with exact revision, status:"complete", exact authored files array (every path changed since this run started, across all attempts, including deletions; [] for no-op) and concrete evidence for every criterion. This is an author report ONLY, not acceptance. Then settle. The host independently executes the authorized recipe, launches a fresh restricted reviewer and may publish. Never commit or claim Done. Insufficient subjective evidence stays inconclusive.' : 'On completion call backlog_result with the exact revision, status:"complete", and one {criterion,evidence} per exact criterion below. Evidence must state observed verification, commands/results and relevant files; never claim unperformed checks passed. Visual/subjective criteria remain for human review.',
-        'If blocked call backlog_result with status:"blocked", partial observed evidence, prerequisite and unblock (each at most 2000 characters). Include attempted fixes/outcomes, permission needed, verification to recheck (attempted/permission/verification: each at most 2000 characters) and a suggested recoveryPrompt (at most 8000 characters). Never include secrets. Suggestions are not authorization. Host pauses goal continuation and stops owned child work. Do NOT complete an unmet goal. A successful command, agent yield or exit alone is NOT completion.',
+        ...(run.lifecycle ? ['Work within this prompt and its tool calls; do not start a native goal. After submitting backlog_result, stop. The host alone authorizes a new correction or recovery prompt.'] : []),
+        'If blocked call backlog_result with status:"blocked", partial observed evidence, prerequisite and unblock (each at most 2000 characters). Include attempted fixes/outcomes, permission needed, verification to recheck (attempted/permission/verification: each at most 2000 characters) and a suggested recoveryPrompt (at most 8000 characters). Never include secrets. Suggestions are not authorization. The host stops owned child work. Do not claim completion for blocked work. A successful command, agent yield or exit alone is NOT completion.',
         `Revision: ${run.revision}\nAcceptance criteria:\n${ticket.criteria.map((criterion) => `- ${criterion}`).join('\n')}`,
         ...(execution.continuation ? [execution.continuation] : []),
         `\nSelected ticket snapshot:\n${ticket.markdown}`,
@@ -918,13 +971,12 @@ export async function createRuntime(store: Store): Promise<Runtime> {
       if (execution.stopping) { execution.setup = false; execution.initializedResolve(); return; }
       if (execution.failed) throw new Error(execution.failed);
       if (resume) {
-        // Prompt before automatic continuation so cancelled dialogs cannot become permission.
+        // Canceled dialogs cannot become permission on resume.
         await rpc.command('prompt', {
-          message: `${execution.continuation || 'The operator explicitly resumed this same ticket/session. Any question or approval cancelled by the pause remains UNANSWERED, not authorized. Ask it again and wait for an explicit new response before the gated action.'} The backlog_result host tool is available again; submit exact criterion evidence through it, not an xd:// device.\n\n${objective}`,
+          message: `${execution.continuation ? '' : 'The operator explicitly resumed this same ticket/session. Any question or approval cancelled by the pause remains UNANSWERED, not authorized. Ask it again and wait for an explicit new response before the gated action. '}The backlog_result host tool is available again; submit exact criterion evidence through it, not an xd:// device.\n\n${objective}`,
         });
-        if (!execution.failed && !execution.stopping) {
-          // OMP 19.1+ agents may mark their goal complete before host review; only a paused goal resumes.
-          // A finished goal is recreated with the same objective; host budget/deadline accounting stays cumulative.
+        if (!run.lifecycle && !execution.failed && !execution.stopping) {
+          // OMP 19.1+ only resumes a paused goal; recreate a finished one on explicit resume.
           const goal = object(object((await rpc.command('get_state')).goal).goal);
           if (goal.status === undefined || goal.status === 'complete' || goal.status === 'dropped') await rpc.command('goal', { op: 'create', objective, ...(settings.tokenBudget === null ? {} : { token_budget: settings.tokenBudget }) });
           else await rpc.command('goal', { op: 'resume' });
@@ -953,7 +1005,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
           execution.conversation.add('system', provenance);
           transcript(execution, `${provenance}\n`);
         }
-        if (!execution.failed && !execution.stopping) await rpc.command('goal', { op: 'create', objective, ...(settings.tokenBudget === null ? {} : { token_budget: settings.tokenBudget }) });
+        if (!run.lifecycle && !execution.failed && !execution.stopping) await rpc.command('goal', { op: 'create', objective, ...(settings.tokenBudget === null ? {} : { token_budget: settings.tokenBudget }) });
       }
       execution.setup = false;
       execution.initializedResolve();
@@ -1126,10 +1178,12 @@ export async function createRuntime(store: Store): Promise<Runtime> {
             let lifecycle: Run['lifecycle'];
             if (repo.completion?.mode === 'autonomous') {
               const policy = structuredClone(repo.completion);
-              const baseline = await captureBaseline(store, repo);
+              const continued = currentRepo.handoff?.continueTicketId === candidate.id ? await continuedBaseline(repo, currentRepo.handoff, candidate.id) : null;
+              if (continued === undefined) return null;
+              const baseline = continued?.baseline ?? await captureBaseline(store, repo);
               const recipeHash = await recipeIdentity(repo, policy.verification);
               if (recipeHash !== policy.recipeHash) throw new Error('Authorized verification recipe changed; explicitly review and save completion policy again');
-              lifecycle = { policy, phase: 'implementing', baseline, recipeHash, corrections: 0, recoveries: 0, authorTokens: 0, reviewerTokens: 0, verification: [], reviews: [] };
+              lifecycle = { policy, phase: 'implementing', baseline, ...(continued ? { previousCandidate: continued.leftover } : {}), recipeHash, corrections: 0, recoveries: 0, authorTokens: 0, reviewerTokens: 0, verification: [], reviews: [] };
             }
             await assertWorkspaceIdentity(repo, workspace);
             return store.transaction(() => {
@@ -1246,6 +1300,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
           try {
             if (!run.workspace) throw new Error('Legacy workspace identity is unavailable');
             await assertWorkspaceIdentity(repo, run.workspace);
+            await snapshotLeftover(run, repo);
             handoff = await inspectWorkspaceHandoff(repo, run.id);
           } catch (error) {
             handoff = { id: crypto.randomUUID(), runId: run.id, detected: Date.now(), files: [], reason: `Canceled workspace requires explicit reconciliation: ${redact(message(error))}` };

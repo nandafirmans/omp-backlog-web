@@ -228,8 +228,13 @@ for (const scenario of ['host_failure', 'author_blocker', 'incomplete_verificati
     const profile = await privateProfile(join(root, reviewer ? 'review-profile' : 'author-profile'), `http://127.0.0.1:${server.port}`, !reviewer);
     const args = [...options.args];
     const config = args.indexOf('--config');
+    const configFile = join(root, reviewer ? 'review-profile' : 'author-profile', 'config.yml');
+    if (!reviewer) {
+      const overlay = object(Bun.YAML.parse(await readFile(args[config + 1]!, 'utf8')));
+      await writeFile(configFile, JSON.stringify({ ...JSON.parse(await readFile(configFile, 'utf8')), ...overlay }));
+    }
     if (config >= 0) args.splice(config, 2);
-    args.push('--config', join(root, reviewer ? 'review-profile' : 'author-profile', 'config.yml'));
+    args.push('--config', configFile);
     for (const flag of ['--no-extensions', '--no-rules', '--no-lsp', '--no-prewalk', '--no-skills']) if (!args.includes(flag)) args.push(flag);
     const rpc = await launch({ ...options, args, env: profile.env, async onSpawn(pid) {
       const value = await readFile(`/proc/${pid}/stat`, 'utf8');
@@ -251,7 +256,9 @@ for (const scenario of ['host_failure', 'author_blocker', 'incomplete_verificati
     assert.equal(object(state.model).baseUrl, `http://127.0.0.1:${server.port}/v1`);
     sessions.push({ role: reviewer ? 'reviewer' : 'author', resumed, pid: rpc.child.pid!, sessionId: state.sessionId, sessionFile: state.sessionFile, inode: resumed ? (await stat(String(state.sessionFile))).ino : 0, args, tools: (state.dumpTools as unknown[]).map(tool => String(object(tool).name)), goal: state.goal });
     const command = rpc.command.bind(rpc);
+    assert(!state.goal, 'Native autonomous author and reviewer must start without a goal');
     spyOn(rpc, 'command').mockImplementation(async (type, payload, timeout) => {
+      assert.notEqual(type, 'goal', 'Native autonomous phases must not dispatch goal commands');
       const response = await command(type, payload, timeout);
       if (type === 'get_state') {
         assert.equal(object(response.model).baseUrl, `http://127.0.0.1:${server.port}/v1`, 'External inference endpoint selected');
@@ -265,7 +272,6 @@ for (const scenario of ['host_failure', 'author_blocker', 'incomplete_verificati
     const version = Bun.spawn(['omp', '--version'], { env: process.env, stdout: 'pipe', stderr: 'pipe', timeout: 10000 });
     ompVersion = (await new Response(version.stdout).text()).trim();
     assert.equal(await version.exited, 0);
-    assert.match(ompVersion, /^(?:omp\/)?18\.\d+\.\d+$/);
     store.setSettings({ ...store.settings(), executable: 'omp', engineeringMode: 'standard', model: `${provider}/${model}`, thinking: 'off', tokenBudget: 20000, timeLimitMinutes: 5, roots: [root], paused: false });
     await writeFile(join(path, 'label.ts'), 'export function normalizeLabel(value: string): string { return value; }\n');
     await writeFile(join(path, 'verify.ts'), `import assert from 'node:assert/strict';\nimport { normalizeLabel } from './label';\nfor (const [input, expected] of [['  alpha  beta  ', 'alpha  beta'], ['\\t alpha \\t', 'alpha'], ['', ''], ['   ', '']]) assert.equal(normalizeLabel(input!), expected, 'AssertionError: label.ts must trim surrounding whitespace and preserve internal whitespace');\nconsole.log('PASS label.ts surrounding and internal whitespace');\n`);

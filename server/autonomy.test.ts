@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Repo, Run, Store, VerificationRecipe } from './contracts';
 import { closeStore, createStore, digest } from './store';
@@ -86,6 +86,39 @@ test('foreign files, index staging, content drift and hidden index flags are ref
     expect((await git('rev-list', '--count', 'HEAD')).trim()).toBe('1');
     await git('update-index', '--assume-unchanged', 'work.txt');
     await expect(captureBaseline(store, repo)).rejects.toThrow('flags');
+  });
+});
+
+test('carryover rejects unreported new paths and byte or mode changes to previous files', async () => {
+  await fixture(async ({ store, repo, run }) => {
+    const { baseline } = run.lifecycle!;
+    const path = join(repo.path, 'work.txt');
+    await writeFile(path, 'first candidate\n');
+    const previous = await captureCandidate(store, repo, baseline, ['work.txt']);
+    await writeFile(path, 'changed during correction\n');
+    await expect(captureCandidate(store, repo, baseline, [], previous)).rejects.toThrow('changed but not reported: work.txt');
+    await writeFile(path, 'first candidate\n');
+    await chmod(path, 0o755);
+    await expect(captureCandidate(store, repo, baseline, [], previous)).rejects.toThrow('changed but not reported: work.txt');
+    await chmod(path, 0o644);
+    await writeFile(join(repo.path, 'foreign.txt'), 'not reported\n');
+    await expect(captureCandidate(store, repo, baseline, [], previous)).rejects.toThrow('changed but not reported: foreign.txt');
+  });
+});
+
+test('a stat-only index refresh is not a baseline change, but staging is', async () => {
+  await fixture(async ({ store, repo, run, git }) => {
+    const { baseline } = run.lifecycle!;
+    const index = join(repo.path, '.git', 'index');
+    const before = await readFile(index);
+    // Touch a tracked file without changing it, then let git rewrite the stat cache the way `git status` does.
+    await utimes(join(repo.path, 'work.txt'), new Date(), new Date(Date.now() + 5000));
+    await git('update-index', '--refresh');
+    expect(digest(await readFile(index))).not.toBe(digest(before));
+    await expect(captureCandidate(store, repo, baseline, [])).resolves.toMatchObject({ files: [] });
+    await writeFile(join(repo.path, 'work.txt'), 'staged\n');
+    await git('add', 'work.txt');
+    await expect(captureCandidate(store, repo, baseline, ['work.txt'])).rejects.toThrow('Baseline branch or index changed');
   });
 });
 
