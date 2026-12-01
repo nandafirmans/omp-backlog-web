@@ -1,8 +1,9 @@
 .run-transcript { min-width: 0; height: 100%; display: flex; flex-direction: column; }
-.run-transcript > h3, .run-transcript > p { flex: none; }
+.run-transcript > p { flex: none; }
 .run-transcript > .muted { margin-bottom: 12px; }
 .run-transcript-surface { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--surface-elevated); min-width: 0; }
 .run-transcript-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 49px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--surface-inset); font: 13px/1.7 var(--font-mono); }
+.run-transcript-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-inline-start: auto; }
 .run-transcript-activity { display: inline-flex; align-items: center; gap: 10px; color: var(--accent); }
 .run-transcript-activity > span { display: inline-flex; align-items: center; }
 .run-transcript-viewport { flex: 1; min-height: 160px; overflow: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent; scroll-behavior: auto; }

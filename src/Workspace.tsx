@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 
 import type { FormEvent } from 'react';
 import { Button, Checkbox, Input, InputNumber, message as toastApi, Modal, Radio, Segmented, Select, Tabs, Tag, Tooltip } from 'antd';
 import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, ArrowsInIcon, ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BrainIcon, CaretRightIcon, ChatCircleDotsIcon, CheckCircleIcon, ClockCounterClockwiseIcon, CodeIcon, CoinsIcon, CopyIcon, CpuIcon, DownloadSimpleIcon, EyeIcon, FileTextIcon, FloppyDiskIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderSimpleIcon, GaugeIcon, GearSixIcon, GitBranchIcon, GitCommitIcon, HouseLineIcon, InfoIcon, LightningIcon, ListChecksIcon, PaperclipIcon, PaperPlaneRightIcon, PauseIcon, PencilSimpleIcon, PlayIcon, PlusIcon, RobotIcon, SealCheckIcon, ShieldCheckIcon, SlidersIcon, StackIcon, TerminalWindowIcon, TicketIcon, TimerIcon, TreeStructureIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react';
-import { Link, useBlocker, useLinkClickHandler, useLocation, useNavigate, useParams } from 'react-router';
+import { Link, useBlocker, useLinkClickHandler, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import type { Dialog, Mode, Repo, Run, Settings, Snapshot, Ticket } from '../server/contracts';
 import type { DialogForm as ParsedForm, FormField } from '../server/form-dialog';
 import { attachmentReference } from './attachments';
@@ -108,7 +108,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
 
   return <>
     {modalContext}{toastContext}
-    {claimedRuns.map(run => <section key={run.id} className="active-run" aria-label={`Claimed run ${run.ticketId} in ${snapshot.repos.find(value => value.id === run.repoId)?.name ?? run.repoId}`}><div><Status value={run.status} /><strong>{snapshot.repos.find(value => value.id === run.repoId)?.name} / {run.ticketId}</strong>{run.dialog && <Tag className="attention">Answer needed</Tag>}</div><div className="toolbar"><Button icon={<ArrowSquareOutIcon size={16} aria-hidden="true" />} onClick={() => setRunId(run.id)}>Open run</Button><RunControls run={run} api={api} execute={execute} busy={busy} /></div>{run.dialog && runId !== run.id && <DialogForm key={run.dialog.id} dialog={run.dialog} runId={run.id} repoId={run.repoId} api={api} execute={execute} busy={busy} />}</section>)}
+    {claimedRuns.filter(run => run.id !== runId).map(run => <section key={run.id} className="active-run" aria-label={`Claimed run ${run.ticketId} in ${snapshot.repos.find(value => value.id === run.repoId)?.name ?? run.repoId}`}><div><Status value={run.status} /><strong>{snapshot.repos.find(value => value.id === run.repoId)?.name} / {run.ticketId}</strong>{run.dialog && <Tag className="attention">Answer needed</Tag>}</div><div className="toolbar"><Button icon={<ArrowSquareOutIcon size={16} aria-hidden="true" />} onClick={() => setRunId(run.id)}>Open run</Button><RunControls run={run} api={api} execute={execute} busy={busy} /></div>{run.dialog && <DialogForm key={run.dialog.id} dialog={run.dialog} runId={run.id} repoId={run.repoId} api={api} execute={execute} busy={busy} />}</section>)}
     <p className="operation-status" role="status" aria-live="polite">{pending ? 'Working...' : ''}</p>
     {home || picking ? <section className="home-view" aria-labelledby="home-heading">
       <div className="section-heading"><div><h1 id="home-heading">Projects</h1></div><Button type="primary" icon={<PlusIcon size={16} aria-hidden="true" />} href="/projects/new" onClick={openProjectPicker}>Add project</Button></div>
@@ -191,6 +191,7 @@ function handoffNextSteps(handoff: NonNullable<Repo['handoff']>, tickets: Ticket
 }
 
 function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy, runs, onCreated, onRun, assisted = false }: EditorProps) {
+  const [search, setSearch] = useSearchParams();
   const [draft, setDraft] = useState(ticket?.markdown ?? template);
   const latestDraft = useRef(draft);
   useEffect(() => { latestDraft.current = draft; }, [draft]);
@@ -229,6 +230,15 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
   const path = ticket ? `/api/repos/${encode(ticket.repoId)}/tickets/${encode(ticket.id)}` : '';
   const attachmentBase = path ? `${path}/attachments/` : '';
   const currentRun = runs.find(run => run.id === ticket?.runId);
+  const blockedRun = currentRun?.status === 'blocked' ? currentRun : undefined;
+  const tab = search.get('tab');
+  const activeTab = tab === 'execution' || tab === 'activity' || (tab === 'recovery' && blockedRun) ? tab : 'requirements';
+  function selectTab(key: string) {
+    const next = new URLSearchParams(search);
+    if (key === 'requirements') next.delete('tab');
+    else next.set('tab', key);
+    setSearch(next, { replace: true });
+  }
   useEffect(() => {
     if (!path) return;
     let cancelled = false;
@@ -393,7 +403,6 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
   async function action(value: 'approve' | 'retry' | 'done' | 'changes' | 'reorder', order?: number) {
     if (!ticket || uploading || stagedCount > 0) return;
     if ((value === 'done' || value === 'changes') && lifecycleOwnsCompletion(currentRun)) return;
-    if ((value === 'retry' || value === 'approve') && currentRun?.status === 'blocked') { document.querySelector<HTMLElement>('.blocked-recovery')?.scrollIntoView({ block: 'start' }); return; }
     if (value === 'retry' && ticket.status === 'interrupted' && !await modal.confirm({ title: 'Retry interrupted run?', content: 'Have you reviewed this interrupted run and its partial filesystem changes? Retrying starts a fresh session and may repeat actions.', okText: 'Retry reviewed run', cancelText: 'Cancel' })) return;
     if (value === 'done' && !await modal.confirm({ title: 'Mark this revision Done?', content: 'Confirm every acceptance criterion has revision-bound evidence and any visual or subjective requirements have been reviewed.', okText: 'Mark revision Done', cancelText: 'Keep in review' })) return;
     const feedback = value === 'changes' ? await requestReviewFeedback(modal, <p>{ticket.id}: describe the missing behavior or evidence.</p>) : undefined;
@@ -415,7 +424,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
   return <div className={assisted ? 'panel editor-panel agent-creation-page' : 'panel editor-panel'}>
     {modalContext}
     <Modal title="Leave unsaved changes?" open={blocker.state === 'blocked'} okText="Leave page" cancelText="Keep editing" onOk={() => blocker.state === 'blocked' && blocker.proceed()} onCancel={() => blocker.state === 'blocked' && blocker.reset()}><p>Unsaved editor changes and unsubmitted tab-local attachments will be lost. Saved conversations and accepted ticket-creation operations remain available; leaving does not cancel accepted work.</p></Modal>
-    {assisted ? <h1 className="visually-hidden">Create with Agent</h1> : <div className="section-heading"><div>{ticket && <p className="ticket-reference">Revision {ticket.revision.slice(0, 10)}</p>}<h2>{ticket ? ticket.title : 'Describe the change'}</h2></div>{ticket && <Status value={ticket.status} />}</div>}
+    {assisted ? <h1 className="visually-hidden">Create with Agent</h1> : <div className="section-heading"><div>{ticket && <p className="ticket-reference">Revision {ticket.revision.slice(0, 10)}</p>}<h2>{ticket ? ticket.title : 'Describe the change'}</h2></div>{ticket && <div className="ticket-states"><Status value={ticket.status} />{blockedRun?.lifecycle?.phase === 'assistance' && <Tag className="attention">{lifecycleLabels.assistance}</Tag>}</div>}</div>}
     {ticket?.removed && <p className="error-banner" role="alert">Ticket file is missing. Restore its file in the repository before taking action.</p>}
     {ticket?.error && <p className="error-banner" role="alert">{ticket.error}</p>}
     {ticket?.creationHold && <p className="notice" role="status">Held from execution, including Automatic mode. Approve this revision to release the hold. Existing project permissions, pauses and dependency gates still apply.</p>}
@@ -424,24 +433,26 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
     {ticket && <div className="ticket-facts"><p><TreeStructureIcon size={16} aria-hidden="true" /><span>Dependencies</span>{ticket.dependencies.length ? ticket.dependencies.join(', ') : 'None'}</p><p><SealCheckIcon size={16} aria-hidden="true" /><span>Approval</span>{ticket.approvedRevision === ticket.revision ? 'Current revision approved' : 'Current revision not approved'}</p><p><ListChecksIcon size={16} aria-hidden="true" /><span>Acceptance criteria</span>{ticket.criteria.length}</p></div>}
     {ticket && <>
       <section className="ticket-actions" aria-label="Ticket actions"><div className="toolbar">
-        <Button icon={<CheckCircleIcon size={16} aria-hidden="true" />} disabled={actionsBusy || ticket.removed || !!ticket.error || dirty || stale || working || currentRun?.status === 'blocked' || ticket.status === 'done' || ticket.approvedRevision === ticket.revision} onClick={() => void action('approve')}>Approve this revision</Button>
-        {['blocked', 'failed', 'interrupted'].includes(ticket.status) && <Button icon={<ArrowCounterClockwiseIcon size={16} aria-hidden="true" />} disabled={actionsBusy || dirty || stale || ticket.removed || !!ticket.error} onClick={() => void action('retry')}>{ticket.status === 'blocked' ? 'Review recovery' : 'Review & retry'}</Button>}
+        {!blockedRun && ticket.status !== 'blocked' && <Button icon={<CheckCircleIcon size={16} aria-hidden="true" />} disabled={actionsBusy || ticket.removed || !!ticket.error || dirty || stale || working || ticket.status === 'done' || ticket.approvedRevision === ticket.revision} onClick={() => void action('approve')}>Approve this revision</Button>}
+        {blockedRun && <Button icon={<ArrowCounterClockwiseIcon size={16} aria-hidden="true" />} onClick={() => selectTab('recovery')}>Review recovery</Button>}
+        {!blockedRun && ['failed', 'interrupted'].includes(ticket.status) && <Button icon={<ArrowCounterClockwiseIcon size={16} aria-hidden="true" />} disabled={actionsBusy || dirty || stale || ticket.removed || !!ticket.error} onClick={() => void action('retry')}>Review & retry</Button>}
         {ticket.status === 'needs_review' && !lifecycleOwnsCompletion(currentRun) && <><Button icon={<SealCheckIcon size={16} aria-hidden="true" />} type="primary" className="primary" disabled={actionsBusy || dirty || stale} onClick={() => void action('done')}>Accept evidence · Done</Button><Button icon={<ChatCircleDotsIcon size={16} aria-hidden="true" />} disabled={actionsBusy || dirty || stale} onClick={() => void action('changes')}>Request changes</Button></>}
         {tickets.length > 1 && <><Button icon={<ArrowUpIcon size={16} aria-hidden="true" />} disabled={actionsBusy || tickets[0]?.id === ticket.id || working} onClick={() => { const i = tickets.findIndex(value => value.id === ticket.id); void action('reorder', (tickets[i - 1]?.order ?? ticket.order) - 0.5); }}>Move up</Button><Button icon={<ArrowDownIcon size={16} aria-hidden="true" />} disabled={actionsBusy || tickets.at(-1)?.id === ticket.id || working} onClick={() => { const i = tickets.findIndex(value => value.id === ticket.id); void action('reorder', (tickets[i + 1]?.order ?? ticket.order) + 0.5); }}>Move down</Button></>}
       <Tooltip title="Approval is revision-bound, not a command to bypass dependencies or pauses. Dependencies wait for Done, not Needs review."><Button type="text" aria-label="About approval" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></div>{ticket.status === 'interrupted' && <p className="warning-text">Recovery required: inspect the previous transcript and partial changes before explicitly retrying. No mutating action is replayed automatically.</p>}{working && <p className="warning-text">To stop active work, open its run and pause it. Repository pause only prevents future starts.</p>}</section>
-      {currentRun?.lifecycle && <p className={currentRun.lifecycle.phase === 'assistance' ? 'warning-text' : 'muted'}><Tag>{lifecycleLabels[currentRun.lifecycle.phase]}</Tag> {lifecycleOwnsCompletion(currentRun) ? 'The autonomous lifecycle owns completion; routine human Done is unavailable.' : currentRun.lifecycle.exception} <Button icon={<ArrowSquareOutIcon size={16} aria-hidden="true" />} type="link" onClick={() => onRun(currentRun.id)}>Review lifecycle evidence</Button></p>}
+      {ticket.status === 'blocked' && !blockedRun && <p className="warning-text" role="alert">Blocked source run unavailable. Check Activity before taking action.</p>}
+      {!blockedRun && currentRun?.lifecycle && <p className={currentRun.lifecycle.phase === 'assistance' ? 'warning-text' : 'muted'}><Tag>{lifecycleLabels[currentRun.lifecycle.phase]}</Tag> {lifecycleOwnsCompletion(currentRun) ? 'The autonomous lifecycle owns completion; routine human Done is unavailable.' : currentRun.lifecycle.exception} <Button icon={<ArrowSquareOutIcon size={16} aria-hidden="true" />} type="link" onClick={() => onRun(currentRun.id)}>Review lifecycle evidence</Button></p>}
     </>}
-    {ticket && currentRun?.status === 'blocked' && <BlockedRecovery key={ticket.runId} repo={repo} ticket={ticket} run={currentRun} api={api} execute={execute} disabled={actionsBusy || dirty || stale || ticket.removed || !!ticket.error} onDirtyChange={setRecoveryDirty} />}
-    {ticket && <Tabs className="ticket-tabs" tabBarGutter={20} aria-label="Ticket sections" items={[
+    {ticket && <Tabs className="ticket-tabs" tabBarGutter={12} activeKey={activeTab} onChange={selectTab} aria-label="Ticket sections" items={[
       { key: 'requirements', label: <span className="tab-label"><ListChecksIcon size={16} aria-hidden="true" />Requirements</span>, children: <>
     {ticket && <div className="requirements-heading"><h3><FileTextIcon size={16} aria-hidden="true" />Requirements</h3><Button icon={<PencilSimpleIcon size={16} aria-hidden="true" />} disabled={actionsBusy || (editing && unsaved)} onClick={() => setEditing(value => !value)}>{editing ? 'Reading view' : 'Edit Markdown'}</Button></div>}
     {!editing && <article className="ticket-reading" aria-label="Ticket requirements"><Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => url.startsWith('attachments/') ? `${attachmentBase}${url.slice('attachments/'.length)}` : defaultUrlTransform(url)} components={{ a: ({ href, children }) => <a href={href} rel="noreferrer">{children}</a> }}>{draft.replace(/^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '')}</Markdown></article>}
 {!assisted && ticketForm}
       </> },
+      ...(blockedRun ? [{ key: 'recovery', label: <span className="tab-label"><ArrowCounterClockwiseIcon size={16} aria-hidden="true" />Recovery</span>, children: <BlockedRecovery key={blockedRun.id} repo={repo} ticket={ticket} run={blockedRun} api={api} execute={execute} disabled={actionsBusy || dirty || stale || ticket.removed || !!ticket.error} onDirtyChange={setRecoveryDirty} /> }] : []),
       { key: 'execution', label: <span className="tab-label"><GaugeIcon size={16} aria-hidden="true" />Execution</span>, children: <>
 {ticket && settings && <TicketExecution ticket={ticket} settings={settings} api={api} execute={execute} disabled={busy || uploading || stagedCount > 0 || dirty || stale || working || ticket.removed || !!ticket.error} onDirtyChange={setExecutionDirty} />}
       </> },
-      { key: 'activity', label: <span className="tab-label"><ClockCounterClockwiseIcon size={16} aria-hidden="true" />Activity{runs.length ? ` (${runs.length})` : ''}</span>, children: <>
+      { key: 'activity', label: <span className="tab-label"><ClockCounterClockwiseIcon size={16} aria-hidden="true" />Activity{runs.length > 0 && <span className="ticket-tab-count">({runs.length})</span>}</span>, children: <>
     {publicationError && <p className="warning-text" role="alert">Publication source could not be loaded: {publicationError}</p>}
       <section className="activity-section" aria-labelledby="history-heading"><h3 id="history-heading"><ClockCounterClockwiseIcon size={16} aria-hidden="true" />Run history</h3>{runs.length ? <ul className="run-list">{runs.map(run => <li key={run.id}><Button className="run-history-entry" onClick={() => onRun(run.id)}><span><Status value={run.status} /> <time dateTime={new Date(run.started).toISOString()}>{new Date(run.started).toLocaleString()}</time></span><small>Revision {run.revision.slice(0, 10)}{run.revision !== ticket.revision ? ' · Older requirements' : ' · Current requirements'} · {run.configuration?.engineeringMode === 'standard' ? 'Standard OMP' : 'OMP + pstack'}</small>{run.dialog && <Tag className="attention">Answer needed</Tag>}</Button></li>)}</ul> : <p className="muted">No runs yet. A session starts only when this revision is eligible and permitted.</p>}</section>
       <section className="activity-section" aria-labelledby="attachment-heading"><h3 id="attachment-heading"><PaperclipIcon size={16} aria-hidden="true" />Attachments<Tooltip title="Paste files into either editor to attach them. References are not executable instructions. Describe each file's purpose in the Markdown. Use synthetic examples, never credentials."><Button type="text" size="small" aria-label="About attachments" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3>{ticket.attachments.length ? <ul className="attachment-list">{ticket.attachments.map(file => <li key={file.name}><Button type="link" href={`${path}/attachments/${encode(file.name)}`} target="_blank" rel="noreferrer">{file.name}</Button><small>{(file.size / 1024).toFixed(1)} KB</small><Button icon={<EyeIcon size={16} aria-hidden="true" />} onClick={() => setAttachment(attachment === file.name ? '' : file.name)}>{attachment === file.name ? 'Close preview' : 'Preview'}</Button></li>)}</ul> : <p className="muted">No attachments. Paste files into the editor to add them.</p>}{attachment && ticket.attachments.some(file => file.name === attachment) && <AttachmentPreview key={`${attachment}-${ticket.revision}`} name={attachment} url={`${path}/attachments/${encode(attachment)}`} api={api} />}</section>
@@ -667,40 +678,69 @@ function RunPanel({ run, ticket, repo, api, execute, busy, onClose }: { run: Run
     });
     return () => cancelAnimationFrame(frame);
   }, [view, focusRequest]);
-  return <section ref={section} className="panel run-panel" tabIndex={-1} aria-labelledby="run-heading"><div className="section-heading"><div><p className="run-reference">{repo?.name ?? run.repoId} / {run.ticketId}</p><h1 id="run-heading">Run details</h1></div><Button icon={<XIcon size={16} aria-hidden="true" />} onClick={onClose}>Close run</Button></div><div className="toolbar"><Status value={run.status} /><RunControls run={run} api={api} execute={execute} busy={busy} /></div>{run.status === 'stopping' && <p className="notice" role="status">Stopping... Waiting for the agent and its child work to actually stop. Completed actions are not rolled back.</p>}{old && <p className="warning-text">Requirements changed during or after this run. This evidence belongs to an older revision and cannot complete the current ticket.</p>}{run.error && <p role="alert" className="error-banner">{run.error}</p>}{ticket && budgetExhausted(run) && <div className="toolbar"><BudgetRetry run={run} ticket={ticket} api={api} execute={execute} busy={busy} /></div>}{run.blocker && <section className="blocker-box"><h3>Blocked · prerequisite needed</h3><p>{run.blocker}</p></section>}{run.dialog && <DialogForm key={run.dialog.id} dialog={run.dialog} runId={run.id} repoId={run.repoId} api={api} execute={execute} busy={busy} />}
-    {run.reviewFeedback && <section className="detail-section"><h3><ChatCircleDotsIcon size={16} aria-hidden="true" />Human change request<Tooltip title="Linked to this run and revision; supplied to the next authorized attempt."><Button type="text" size="small" aria-label="About change requests" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3><pre tabIndex={0}>{run.reviewFeedback.message}</pre></section>}
-    {run.blocker && <p><Link to={`/projects/${encode(run.repoId)}/tickets/${encode(run.ticketId)}`}>Review blocker recovery instructions on ticket</Link></p>}
-    {run.recoveryNote && <section className="detail-section"><h3>Recovery note</h3><p>{run.recoveryNote.reviewed ? 'Operator reviewed for retry' : 'Saved only · not approved for execution'} · revision {run.recoveryNote.revision.slice(0, 10)}</p><pre className="recovery-text" tabIndex={0}>{run.recoveryNote.instructions}</pre></section>}
-    {run.recoveryContext && <section className="detail-section"><h3>Reviewed recovery handoff</h3><p>Received from <Link to={`/runs/${encode(run.recoveryContext.sourceRunId)}`}>blocked source run</Link>. Previous evidence is context, not fresh verification.</p><pre className="recovery-text" tabIndex={0}>{run.recoveryContext.note.instructions}</pre></section>}
-    <div className="ticket-facts run-facts" aria-label="Run context">
-      {ticket && <p><TicketIcon size={16} aria-hidden="true" /><Link to={`/projects/${encode(run.repoId)}/tickets/${encode(run.ticketId)}`}>{ticket.id} · {ticket.title}</Link></p>}
-      <p><ClockCounterClockwiseIcon size={16} aria-hidden="true" /><span>Started</span>{new Date(run.started).toLocaleString()}</p>
-      <p><GearSixIcon size={16} aria-hidden="true" /><span>Mode</span>{run.configuration?.engineeringMode === 'standard' ? 'Standard OMP' : 'OMP + pstack'}{!run.configuration?.engineeringMode && ' · legacy'}</p>
-      <p><FileTextIcon size={16} aria-hidden="true" /><span>Revision</span>{run.revision.slice(0, 10)}</p>
+  return <section ref={section} className="panel run-panel" tabIndex={-1} aria-labelledby="run-heading">
+    <div className="section-heading run-heading">
+      <div>
+        <h1 id="run-heading">Run details</h1>
+        {ticket ? <Link className="run-ticket-link" to={`/projects/${encode(run.repoId)}/tickets/${encode(run.ticketId)}`}>{ticket.id} · {ticket.title}</Link> : <p className="run-reference">{repo?.name ?? run.repoId} / {run.ticketId}</p>}
+      </div>
+      <div className="toolbar">
+        <Status value={run.status} />
+        <RunControls run={run} api={api} execute={execute} busy={busy} />
+        <Button icon={<XIcon size={16} aria-hidden="true" />} onClick={onClose}>Close run</Button>
+      </div>
     </div>
+    {run.status === 'stopping' && <p className="notice" role="status">Stopping... Waiting for the agent and its child work to actually stop. Completed actions are not rolled back.</p>}
+    {old && <p className="warning-text">Requirements changed during or after this run. This evidence belongs to an older revision and cannot complete the current ticket.</p>}
+    {run.error && <p role="alert" className="error-banner">{run.error}</p>}
+    {ticket && budgetExhausted(run) && <div className="toolbar"><BudgetRetry run={run} ticket={ticket} api={api} execute={execute} busy={busy} /></div>}
+    {run.blocker && <details className="blocker-box run-blocker">
+      <summary>Blocker and recovery instructions</summary>
+      <p>{run.blocker}</p>
+      <Link to={`/projects/${encode(run.repoId)}/tickets/${encode(run.ticketId)}?tab=recovery`}>Open ticket recovery</Link>
+    </details>}
+    {run.dialog && <DialogForm key={run.dialog.id} dialog={run.dialog} runId={run.id} repoId={run.repoId} api={api} execute={execute} busy={busy} />}
+    {run.reviewFeedback && <section className="detail-section"><h3><ChatCircleDotsIcon size={16} aria-hidden="true" />Human change request<Tooltip title="Linked to this run and revision; supplied to the next authorized attempt."><Button type="text" size="small" aria-label="About change requests" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3><pre tabIndex={0}>{run.reviewFeedback.message}</pre></section>}
+    {(run.recoveryNote || run.recoveryContext) && <details className="run-context">
+      <summary>{run.recoveryContext ? 'Reviewed recovery handoff' : 'Recovery note'}</summary>
+      {run.recoveryContext && <>
+        <p>From the <Link to={`/runs/${encode(run.recoveryContext.sourceRunId)}`}>blocked source run</Link>. Previous evidence is context, not fresh verification.</p>
+        <p className="evidence-prose">{run.recoveryContext.note.instructions}</p>
+      </>}
+      {run.recoveryNote && <>
+        <p>{run.recoveryNote.reviewed ? 'Operator reviewed for retry' : 'Saved only · not approved for execution'} · revision {run.recoveryNote.revision.slice(0, 10)}</p>
+        <p className="evidence-prose">{run.recoveryNote.instructions}</p>
+      </>}
+    </details>}
     <div className="run-summary-line">
       <span>{run.verification?.length ?? 0} checks · {run.evidence.length} evidence notes</span>
-      {run.lifecycle && <><Tag className={run.lifecycle.phase === 'assistance' ? 'attention' : ''}>{lifecycleLabels[run.lifecycle.phase]}</Tag><Button type="link" onClick={() => setView('evidence')}>{run.lifecycle.verification.length} host checks · {run.lifecycle.reviews.length} independent reviews</Button></>}
-      {firstUnresolved && <Button type="link" onClick={() => { setView('evidence'); setFocusRequest(value => value + 1); }}>Review unresolved checks</Button>}
+      {run.lifecycle && <><Tag className={run.lifecycle.phase === 'assistance' ? 'attention' : ''}>{lifecycleLabels[run.lifecycle.phase]}</Tag><Button type="link" onClick={() => setView('evidence')}>{run.lifecycle.phase === 'assistance' ? 'Recovery evidence' : `${run.lifecycle.verification.length} host checks · ${run.lifecycle.reviews.length} independent reviews`}</Button></>}
+      {firstUnresolved && <Button type="link" onClick={() => { setView('evidence'); setFocusRequest(value => value + 1); }}>Unresolved checks</Button>}
       {run.status === 'needs_review' && !lifecycleOwnsCompletion(run) && <span className="warning-text">Awaiting human review · not accepted</span>}
     </div>
-    {run.lifecycle?.phase === 'assistance' && <p className="error-banner" role="alert"><strong>Needs assistance.</strong> {run.lifecycle.exception || 'Autonomous completion stopped without establishing Done.'} <Button type="link" onClick={() => setView('evidence')}>Inspect lifecycle &amp; recovery evidence</Button></p>}
-    <Tabs className="run-views" activeKey={view} onChange={setView} tabBarGutter={20} aria-label="Run sections" items={[
+    <Tabs className="run-views" activeKey={view} onChange={setView} tabBarGutter={12} aria-label="Run sections" items={[
       { key: 'transcript', label: <span className="icon-heading"><TerminalWindowIcon size={16} aria-hidden="true" />Transcript</span>, forceRender: true, children: <RunTranscript key={run.id} run={run} /> },
-      { key: 'evidence', label: <span className="icon-heading"><ListChecksIcon size={16} aria-hidden="true" />Evidence ({run.evidence.length + (run.verification?.length ?? 0) + (run.lifecycle?.verification.length ?? 0) + (run.lifecycle?.reviews.length ?? 0)})</span>, forceRender: true, children: <>
+      { key: 'evidence', label: <span className="icon-heading"><ListChecksIcon size={16} aria-hidden="true" />Evidence ({run.evidence.length + (run.verification?.length ?? 0) + (run.lifecycle?.verification.length ?? 0) + (run.lifecycle?.reviews.length ?? 0)})</span>, forceRender: true, children: <div className="run-evidence">
         <LifecycleProgress run={run} />
         <section className="detail-section"><h3><SealCheckIcon size={16} aria-hidden="true" />Acceptance evidence<Tooltip title="Agent claims, not independent verification. Review every criterion before accepting this revision."><Button type="text" size="small" aria-label="About acceptance evidence" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3>
           {ticket && !old && ticket.criteria.length > 0 && <details className="run-record"><summary>Requirements · {ticket.criteria.length} criteria</summary><ol className="criteria-list">{ticket.criteria.map((criterion, i) => <li key={`${i}-${criterion}`}>{criterion}</li>)}</ol></details>}
-          {run.evidence.length ? <div className="run-records">{run.evidence.map((item, i) => <details className="run-record" key={i}><summary><span className="run-record-index">{i + 1}.</span> {item.split('\n').find(line => line.trim()) || 'Recorded evidence'}</summary><pre tabIndex={0}>{item}</pre></details>)}</div> : <p className="muted">No verification evidence recorded.</p>}
+          {run.evidence.length ? <div className="run-records">{run.evidence.map((item, i) => <details className="run-record" key={i}><summary><span className="run-record-index">{i + 1}.</span> {item.split('\n').find(line => line.trim()) || 'Recorded evidence'}</summary><p className="run-record-body evidence-prose">{item}</p></details>)}</div> : <p className="muted">No agent evidence recorded.</p>}
         </section>
         <section className="detail-section"><h3><ShieldCheckIcon size={16} aria-hidden="true" />Verification receipts<Tooltip title="Outcomes, commands and recipes are agent-reported. The host records receipt time and artifact hash, not whether a check ran or is correct."><Button type="text" size="small" aria-label="About verification receipts" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3>
           {run.verification?.length ? <div className="run-records">{run.verification.map(receipt => <details className="run-record" key={receipt.id}><summary ref={receipt.id === firstUnresolved?.id ? unresolvedSummary : undefined}><Tag className={`run-outcome run-outcome-${receipt.outcome}`}>{receipt.outcome.replaceAll('_', ' ')}</Tag> {receipt.criterion}</summary><div className="run-record-body"><p>{receipt.feature} → {receipt.entryPoint}</p><pre tabIndex={0}>{receipt.method}{'\n'}{receipt.details}</pre><p>Recipe (reported): {receipt.recipe}</p><small>Run {receipt.runId} · revision {receipt.revision} · recorded {new Date(receipt.recorded).toLocaleString()}</small>{receipt.artifact && <p><a href={`/api/runs/${encode(run.id)}/proof/${encode(receipt.artifact.id)}`} download>{receipt.artifact.name}</a> · {receipt.artifact.size} bytes · SHA-256 <code>{receipt.artifact.sha256}</code></p>}</div></details>)}</div> : <p className="muted">No structured receipts. Legacy text evidence is unverified.</p>}
         </section>
-      </> },
+      </div> },
       { key: 'files', label: <span className="icon-heading"><FolderIcon size={16} aria-hidden="true" />Files</span>, children: <section className="detail-section"><h3><FolderIcon size={16} aria-hidden="true" />Changed files<Tooltip title="Recorded workspace changes, not an acceptance decision."><Button type="text" size="small" aria-label="About changed files" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3><pre className="transcript" tabIndex={0}>{run.changedFiles || (repo?.git ? 'No changed-file summary recorded.' : 'Git change tracking unavailable for this workspace.')}</pre></section> },
       { key: 'runtime', label: <span className="icon-heading"><GaugeIcon size={16} aria-hidden="true" />Usage</span>, children: <>
         <RunUsage run={run} />
-        <details className="run-technical-details"><summary>Run identifiers &amp; timing</summary><dl className="run-metadata"><div><dt>Run</dt><dd>{run.id}</dd></div><div><dt>Revision</dt><dd>{run.revision}</dd></div><div><dt>OMP session</dt><dd>{run.sessionId || 'Not recorded yet'}</dd></div><div><dt>Finished</dt><dd>{run.finished ? new Date(run.finished).toLocaleString() : 'Not settled'}</dd></div></dl></details>
+        <details className="run-technical-details"><summary>Run identifiers &amp; timing</summary><dl className="run-metadata">
+          <div><dt>Run</dt><dd>{run.id}</dd></div>
+          <div><dt>Revision</dt><dd>{run.revision}</dd></div>
+          <div><dt>Mode</dt><dd>{run.configuration?.engineeringMode === 'standard' ? 'Standard OMP' : 'OMP + pstack'}{!run.configuration?.engineeringMode && ' · legacy'}</dd></div>
+          <div><dt>OMP session</dt><dd>{run.sessionId || 'Not recorded yet'}</dd></div>
+          <div><dt>Started</dt><dd>{new Date(run.started).toLocaleString()}</dd></div>
+          <div><dt>Finished</dt><dd>{run.finished ? new Date(run.finished).toLocaleString() : 'Not settled'}</dd></div>
+        </dl></details>
         {run.progress && <section className="detail-section" aria-label="Observed progress"><h3><TimerIcon size={16} aria-hidden="true" />Observed progress<Tooltip title="Activity and token figures are not completion or proof of correctness. Criterion outcomes remain agent-reported."><Button type="text" size="small" aria-label="About observed progress" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3><div className="ticket-facts"><p><span>Phase</span>{run.progress.phase}</p><p><span>Latest action</span>{run.progress.latestAction}</p><p><span>Time limit</span>{new Date(run.progress.deadline).toLocaleString()}</p></div></section>}
       </> },
     ]} />

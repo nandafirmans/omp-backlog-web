@@ -125,7 +125,7 @@ export default function TicketBoard({ repo, tickets, snapshot, selectedId, busy,
     if (!action) return;
     if ((action === 'retry' || action === 'approve') && (current.status === 'blocked' || latest.current.snapshot.runs.find(run => run.id === current.runId)?.status === 'blocked')) {
       setAnnouncement('Review and save recovery instructions on the blocked ticket before retrying. No move saved.');
-      void navigate(`/projects/${encode(repo.id)}/tickets/${encode(current.id)}`);
+      void navigate(`/projects/${encode(repo.id)}/tickets/${encode(current.id)}?tab=recovery`);
       return;
     }
     const order = insertionOrder(latest.current.tickets, current, destination, before);
@@ -308,7 +308,7 @@ export default function TicketBoard({ repo, tickets, snapshot, selectedId, busy,
                   {value.creationHold && value.status === 'draft' && <span className="permission-note meta-item"><HandPalmIcon size={14} aria-hidden="true" />Held</span>}
                   {['draft', 'ready'].includes(value.status) && value.approvedRevision === value.revision && <span className="permission-note meta-item"><SealCheckIcon size={14} aria-hidden="true" />Approved</span>}
                   {run?.lifecycle && <Link draggable={false} to={`/runs/${encode(run.id)}`} onClick={event => onOpen(event.currentTarget)}>Review lifecycle evidence</Link>}
-                  {(run?.dialog || ['interrupted', 'blocked', 'failed', 'needs_review'].includes(value.status)) && <Link to={run?.dialog ? `/runs/${encode(run.id)}` : details} onClick={event => onOpen(event.currentTarget)}>{run?.dialog ? 'Answer needed' : value.status === 'interrupted' ? 'Review recovery' : value.status === 'blocked' ? 'View blocker' : value.status === 'failed' ? 'View error' : value.status === 'needs_review' ? 'Review evidence' : 'Open ticket'}</Link>}
+                  {(run?.dialog || ['interrupted', 'blocked', 'failed', 'needs_review'].includes(value.status)) && <Link to={run?.dialog ? `/runs/${encode(run.id)}` : run?.status === 'blocked' ? `${details}?tab=recovery` : details} onClick={event => onOpen(event.currentTarget)}>{run?.dialog ? 'Answer needed' : value.status === 'interrupted' ? 'Review recovery' : value.status === 'blocked' ? 'View blocker' : value.status === 'failed' ? 'View error' : value.status === 'needs_review' ? 'Review evidence' : 'Open ticket'}</Link>}
                 </div>
               </article>
             </li>;

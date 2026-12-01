@@ -66,9 +66,11 @@ test('parallel calls expose readable command and path targets with a bounded lab
   expect(long.target.endsWith('…')).toBe(true);
 });
 
-test('incomplete JSON remains readable plain output including redaction and truncation notice', () => {
+test('truncated read output preserves redaction and the truncation notice', () => {
   const output = '{"content":[{"type":"text","text":"[redacted]\n[Truncated: transcript display limit reached.]';
-  expect(toolPresentation(entry({ output }))).toMatchObject({ content: output, format: 'text', source: 'output' });
+  expect(toolPresentation(entry({ output }))).toMatchObject({
+    content: '[redacted]\n[Truncated: transcript display limit reached.]', format: 'text', source: 'output',
+  });
 });
 
 test('plain output and structured text remove ANSI colors, cursor commands, OSC links and control bytes', () => {
@@ -125,6 +127,19 @@ test('truncated outer read envelope recovers complete text tokens with honest pa
 test('truncated string tokens are never repaired or decoded as complete text', () => {
   const output = '{"content":[{"type":"text","text":"not complete\\\\n[redacted]';
   expect(toolPresentation(entry({ output })).content).toBe(output);
+});
+
+test('recording cap inside a read text block preserves source lines and drops an incomplete escape', () => {
+  const notice = '[Truncated: transcript display limit reached.]';
+  const source = '[src/App.tsx#8F74]\n431:  return <main className="app-shell">;\n432:  const path = "a\\\\b";';
+  const prefix = `{"content":[{"type":"text","text":${JSON.stringify(source).slice(0, -1)}`;
+  for (const cut of ['', '\\', '\\u', '\\u20']) {
+    const output = `${prefix}${cut}\n${notice}`;
+    const result = toolPresentation(entry({ output }));
+    expect(result.content).toBe(`${source}\n${notice}`);
+    expect(sourceRows(result.content).map(row => row.lineNumber)).toEqual([undefined, 431, 432, undefined]);
+    expect(toolPresentation(entry({ toolName: 'functions.bash', output })).content).toBe(output);
+  }
 });
 
 test('duplicate tool content and text fields are shown once, without repeated displayContent', () => {

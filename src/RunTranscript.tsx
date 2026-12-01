@@ -1,6 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Spin, Tag, Tooltip } from 'antd';
-import { InfoIcon, TerminalWindowIcon } from '@phosphor-icons/react';
+import { InfoIcon } from '@phosphor-icons/react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -66,7 +66,7 @@ export default function RunTranscript({ run }: { run: Pick<Run, 'id' | 'conversa
 
   useLayoutEffect(() => {
     if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [run.conversation, run.transcript]);
+  }, [following, run.conversation, run.transcript]);
 
   useLayoutEffect(() => {
     if (!content.current) return;
@@ -80,7 +80,6 @@ export default function RunTranscript({ run }: { run: Pick<Run, 'id' | 'conversa
   function jumpToLatest() {
     follow.current = true;
     setFollowing(true);
-    if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
   }
 
   const inspectTool = useCallback(() => {
@@ -88,8 +87,7 @@ export default function RunTranscript({ run }: { run: Pick<Run, 'id' | 'conversa
     setFollowing(false);
   }, []);
 
-  return <section className="detail-section run-transcript" aria-labelledby="live-transcript-heading" data-run-id={run.id}>
-    <h3 id="live-transcript-heading"><TerminalWindowIcon size={16} aria-hidden="true" />Live transcript<Tooltip title="Saved output, including errors and partial work. Read-only. Closing the browser does not stop the run. A completed tool call is not verification or acceptance."><Button type="text" size="small" aria-label="About the transcript" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3>
+  return <section className="detail-section run-transcript" aria-label="Transcript" data-run-id={run.id}>
     {!structured && <p className="run-transcript-legacy-note">Structured messages and tool details are unavailable for this older run. The recorded legacy log is shown below; missing details are not reconstructed.</p>}
     <div className="run-transcript-surface">
       <div className="run-transcript-toolbar">
@@ -97,8 +95,11 @@ export default function RunTranscript({ run }: { run: Pick<Run, 'id' | 'conversa
           {executing && <span aria-hidden="true"><Spin size="small" /></span>}
           {activity}
         </span>
-        <span className="muted" role="status">{following ? 'Following latest' : 'Following paused · viewing earlier output'}</span>
-        {!following && <Button onClick={jumpToLatest}>Jump to latest</Button>}
+        <span className="muted" role="status">{following ? 'Following latest' : 'Following paused'}</span>
+        <div className="run-transcript-actions">
+          {!following && <Button onClick={jumpToLatest}>Jump to latest</Button>}
+          <Tooltip trigger={['hover', 'focus']} title="Saved output, including errors and partial work. Read-only. Closing the browser does not stop the run. A completed tool call is not verification or acceptance."><Button type="text" aria-label="About the transcript" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip>
+        </div>
       </div>
       <div className="run-transcript-viewport" ref={viewport} role="log" aria-label="Run conversation" aria-live={following ? 'polite' : 'off'} aria-relevant="additions text" tabIndex={0} onScroll={event => {
         const target = event.currentTarget;

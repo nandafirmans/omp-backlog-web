@@ -88,6 +88,13 @@ function partialEnvelope(value: string): string {
   return [...new Set(parts)].join('\n');
 }
 
+function truncatedReadText(value: string): string {
+  const match = /^\s*\{\s*"content"\s*:\s*\[\s*\{\s*"type"\s*:\s*"text"\s*,\s*"text"\s*:\s*"((?:[^"\\\r\n]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))+)(?:\\(?:u[\da-fA-F]{0,3})?)?\n\[Truncated: transcript display limit reached\.\]$/.exec(value);
+  if (!match) return '';
+  // Decode the retained prefix only; an escape cut by the cap contributes no character.
+  try { return plain(JSON.parse(`"${match[1]}"`)); } catch { return ''; }
+}
+
 function text(value: unknown, depth = 0): string {
   if (depth > 12) return '';
   if (typeof value === 'string') {
@@ -177,7 +184,8 @@ export function toolPresentation(entry: TranscriptEntry): Presentation {
   const target = [...new Set(targets(input).map(part => plain(part).replace(/\s+/g, ' ').trim()).filter(Boolean))].join(', ');
   const recordedDiff = entry.diff?.trim() ? plain(entry.diff) : diff(output);
   const inputContent = entry.state !== 'error' && /(?:^|[._])write$/.test(entry.toolName ?? '') ? proposed(input) : '';
-  const outputContent = text(output);
+  const readPrefix = typeof output === 'string' && /(?:^|[._])read$/.test(entry.toolName ?? '') ? truncatedReadText(output) : '';
+  const outputContent = readPrefix || text(output);
   const fallback = output && typeof output === 'object' ? plain(JSON.stringify(output, null, 2)) : entry.output?.trim() ? plain(entry.output) : '';
   let content = recordedDiff || inputContent || (outputContent.trim() ? outputContent : '') || fallback;
   // A selected diff/input must not hide retention notices from its recorded envelope.
