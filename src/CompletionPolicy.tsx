@@ -6,6 +6,7 @@ import type { CheckSuggestion, CheckTrial, Repo, Settings, VerificationRecipe } 
 import type { RequestApi } from './Workspace';
 import { commandText, commissionedRecipe, completionDraft, parseCommand } from './completionPolicy';
 import type { CompletionDraft } from './completionPolicy';
+import { errorMessage } from '../server/errors';
 
 interface Props {
   repo: Repo;
@@ -39,7 +40,7 @@ export default function CompletionPolicy({ repo, settings, api, execute, busy, o
     const controller = new AbortController();
     api<CheckSuggestion[]>(`/api/repos/${encodeURIComponent(repo.id)}/check-suggestions`, { signal: controller.signal })
       .then(items => { setSuggestions({ status: 'ready', items }); if (items[0]) setDraft(value => autoFilled(value, items[0])); })
-      .catch((cause: unknown) => { if (!controller.signal.aborted) setSuggestions({ status: 'error', items: [], message: cause instanceof Error ? cause.message : String(cause) }); });
+      .catch((cause: unknown) => { if (!controller.signal.aborted) setSuggestions({ status: 'error', items: [], message: errorMessage(cause) }); });
     return () => controller.abort();
   }, [api, repo.id]);
 
@@ -55,12 +56,12 @@ export default function CompletionPolicy({ repo, settings, api, execute, busy, o
   async function runTrial() {
     const command = draft.argv;
     let argv: unknown;
-    try { argv = parseCommand(command); } catch (cause) { setTrial({ status: 'error', command, message: cause instanceof Error ? cause.message : String(cause) }); return; }
+    try { argv = parseCommand(command); } catch (cause) { setTrial({ status: 'error', command, message: errorMessage(cause) }); return; }
     setTrial({ status: 'running', command });
     try {
       const result = await api<CheckTrial>(`/api/repos/${encodeURIComponent(repo.id)}/check-trial`, { method: 'POST', body: JSON.stringify({ argv, timeoutSeconds: draft.timeoutSeconds ?? 300 }) });
       setTrial({ status: 'done', command, result });
-    } catch (cause) { setTrial({ status: 'error', command, message: cause instanceof Error ? cause.message : String(cause) }); }
+    } catch (cause) { setTrial({ status: 'error', command, message: errorMessage(cause) }); }
   }
 
   async function loadModels() {
@@ -68,7 +69,7 @@ export default function CompletionPolicy({ repo, settings, api, execute, busy, o
     try {
       const result = await api<{ models: { provider: string; id: string; name: string }[] }>('/api/settings/models', { method: 'POST', body: JSON.stringify({ executable: settings.executable, model: settings.model }) });
       setModels({ status: 'ready', items: result.models.map(model => ({ value: `${model.provider}/${model.id}`, label: `${model.name} · ${model.provider}/${model.id}` })) });
-    } catch (cause) { setModels({ status: 'error', items: [], message: cause instanceof Error ? cause.message : String(cause) }); }
+    } catch (cause) { setModels({ status: 'error', items: [], message: errorMessage(cause) }); }
   }
 
   const trialCurrent = trial.command === draft.argv;
@@ -88,7 +89,7 @@ export default function CompletionPolicy({ repo, settings, api, execute, busy, o
     setError('');
     let verification: VerificationRecipe | undefined;
     try { if (draft.mode === 'autonomous') verification = commissionedRecipe(draft); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); return; }
+    catch (cause) { setError(errorMessage(cause)); return; }
     if (draft.mode === 'autonomous' && !await modal.confirm({ title: 'Turn on autonomous completion?', focusable: { autoFocusButton: 'cancel' }, okText: 'Allow commit & Done', cancelText: 'Keep editing', content: <><p>When a ticket's check command passes and the reviewer agrees, this app will make a local Git commit and mark the ticket Done without asking you.</p><p>It never pushes, opens pull requests, merges or deploys. The agent and the check command run with your user's permissions, not in a sandbox. Anything unexpected stops and waits for you.</p><p>Whether tickets start on their own is a separate setting and is not changed.</p></> })) return;
     await execute('Project completion policy saved.', async () => {
       const saved = await api<Repo>(`/api/repos/${encodeURIComponent(repo.id)}/completion`, { method: 'PATCH', body: JSON.stringify({ revision: base?.revision ?? null, mode: draft.mode, ...(draft.mode === 'autonomous' ? { confirm: true, verification, reviewerModel: draft.reviewerModel.trim(), maxCorrections: draft.maxCorrections, maxRecoveries: draft.maxRecoveries } : {}) }) });

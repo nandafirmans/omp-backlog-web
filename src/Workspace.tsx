@@ -24,6 +24,7 @@ import BudgetRetry, { budgetExhausted } from './BudgetRetry';
 import CompletionPolicy from './CompletionPolicy';
 import LifecycleProgress from './LifecycleProgress';
 import { lifecycleLabels, lifecycleOwnsCompletion } from './lifecyclePresentation';
+import { errorMessage } from '../server/errors';
 
 const RichMarkdownEditor = lazy(() => import('./RichMarkdownEditor'));
 
@@ -32,7 +33,6 @@ type Execute = (name: string, work: () => Promise<void>) => Promise<boolean>;
 interface Props { snapshot: Snapshot; api: RequestApi; refresh: () => Promise<void>; onError: (message: string) => void }
 const encode = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
-const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const modes: Record<Mode, string> = { paused: 'Paused', approved: 'Approved tickets only', automatic: 'Automatic' };
 const modeIcons = { paused: PauseIcon, approved: ShieldCheckIcon, automatic: LightningIcon };
 const modeOptions = (Object.entries(modes) as [Mode, string][]).map(([value, text]) => {
@@ -82,7 +82,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
   const execute: Execute = async (name, work) => {
     setPending(name); onError('');
     try { await work(); await refresh(); void toast.success(name); return true; }
-    catch (cause) { void toast.error({ content: message(cause), duration: 8 }); return false; }
+    catch (cause) { void toast.error({ content: errorMessage(cause), duration: 8 }); return false; }
     finally { setPending(''); }
   };
 
@@ -242,7 +242,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
   useEffect(() => {
     if (!path) return;
     let cancelled = false;
-    void api<TicketPublication[]>(`${path}/publications`).then(value => { if (!cancelled) setPublications(value); }).catch(cause => { if (!cancelled) setPublicationError(message(cause)); });
+    void api<TicketPublication[]>(`${path}/publications`).then(value => { if (!cancelled) setPublications(value); }).catch(cause => { if (!cancelled) setPublicationError(errorMessage(cause)); });
     return () => { cancelled = true; };
   }, [api, path]);
 
@@ -309,7 +309,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
         if (alive.current) setStagedCount(staged.current.filter(value => !value.uploaded).length);
       }
     })().catch(cause => {
-      if (alive.current) setUploadError(`${message(cause)} Your Markdown and pasted files are preserved. Reconcile any external changes, then retry uploads.`);
+      if (alive.current) setUploadError(`${errorMessage(cause)} Your Markdown and pasted files are preserved. Reconcile any external changes, then retry uploads.`);
       throw cause;
     }).finally(() => {
       uploadTask.current = null;
@@ -412,7 +412,7 @@ function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy
 
 
   const ticketForm = editing && <form onSubmit={event => void save(event)}>
-      {!ticket && !assisted && <details className="import-options"><summary>Import existing Markdown</summary><label className="import-draft">Markdown file<input type="file" disabled={editorBusy} accept=".md,.markdown,.txt,text/plain,text/markdown" onChange={event => { const file = event.target.files?.[0]; if (!file) return; void file.text().then(text => { setDraft(text); setConflict(''); }).catch(cause => setConflict(message(cause))); event.target.value = ''; }} /><small>Explicit import only. Existing BACKLOG.md is never rewritten. Use a unique frontmatter id/title, describe what to change, and add Done when: bullets with observable results and how to verify them.</small></label></details>}
+      {!ticket && !assisted && <details className="import-options"><summary>Import existing Markdown</summary><label className="import-draft">Markdown file<input type="file" disabled={editorBusy} accept=".md,.markdown,.txt,text/plain,text/markdown" onChange={event => { const file = event.target.files?.[0]; if (!file) return; void file.text().then(text => { setDraft(text); setConflict(''); }).catch(cause => setConflict(errorMessage(cause))); event.target.value = ''; }} /><small>Explicit import only. Existing BACKLOG.md is never rewritten. Use a unique frontmatter id/title, describe what to change, and add Done when: bullets with observable results and how to verify them.</small></label></details>}
       <div className="editor-tabs"><Segmented aria-label="Ticket view" options={[{ value: 'Markdown', label: <Tooltip title="Markdown"><span className="view-label"><CodeIcon size={16} aria-hidden="true" /><span className="visually-hidden">Markdown</span></span></Tooltip> }, { value: 'Preview', label: <Tooltip title="Preview"><span className="view-label"><EyeIcon size={16} aria-hidden="true" /><span className="visually-hidden">Preview</span></span></Tooltip> }]} value={preview ? 'Preview' : 'Markdown'} onChange={value => setPreview(value === 'Preview')} /><span className={dirty ? 'warning-text status-note' : 'muted status-note'}>{dirty ? <WarningCircleIcon size={16} aria-hidden="true" /> : <CheckCircleIcon size={16} aria-hidden="true" />}{dirty ? 'Unsaved changes' : 'No unsaved changes'}</span></div>
       {preview ? <div className="ticket-preview"><Suspense fallback={<p role="status" aria-live="polite">Loading editable Preview… Your Markdown is preserved.</p>}><RichMarkdownEditor value={draft} onChange={setDraft} disabled={editorBusy} onUpload={uploadFiles} attachmentBase={attachmentBase} attachmentUrls={attachmentUrls} /></Suspense></div> : <MarkdownEditor label="Ticket Markdown" value={draft} onChange={setDraft} repoId={repo.id} api={api} disabled={editorBusy} onUpload={uploadFiles} />}
       <div className="attachment-paste-status" aria-live="polite">
@@ -478,7 +478,7 @@ function AttachmentPreview({ name, url }: { name: string; url: string; api: Requ
   useEffect(() => {
     if (!readable) return;
     const controller = new AbortController();
-    void fetch(url, { signal: controller.signal, credentials: 'same-origin' }).then(async response => { if (!response.ok) throw new Error(`Attachment request failed (${response.status}). Sign in again if your session expired.`); const value = await response.text(); setText(value); }).catch(cause => { if (!controller.signal.aborted) setError(message(cause)); });
+    void fetch(url, { signal: controller.signal, credentials: 'same-origin' }).then(async response => { if (!response.ok) throw new Error(`Attachment request failed (${response.status}). Sign in again if your session expired.`); const value = await response.text(); setText(value); }).catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   }, [url, readable]);
   return <div className="attachment-preview"><h4>{name}</h4>{image ? <img src={url} alt={`Attachment reference: ${name}`} onError={() => setError('Image could not be loaded. Your session may have expired.')} /> : readable ? <pre tabIndex={0}>{text ?? 'Loading text...'}</pre> : <p>This document is not rendered inline. <Button type="link" href={url} target="_blank" rel="noreferrer">Download and inspect {name}</Button>.</p>}{error && <p role="alert" className="warning-text">{error}</p>}</div>;
@@ -495,7 +495,7 @@ function FolderPicker({ api, execute, busy, onClose, onRegistered }: { api: Requ
     const next = ++sequence.current;
     setLoading(true); setError(''); setBrowseError(undefined);
     try { const value = await api<FolderListing>(`/api/folders${path ? `?path=${encode(path)}` : ''}`); if (next === sequence.current) setListing(value); }
-    catch (cause) { if (next === sequence.current) setBrowseError({ path, cause: message(cause) }); }
+    catch (cause) { if (next === sequence.current) setBrowseError({ path, cause: errorMessage(cause) }); }
     finally { if (next === sequence.current) setLoading(false); }
   }, [api]);
   useEffect(() => {
@@ -504,7 +504,7 @@ function FolderPicker({ api, execute, busy, onClose, onRegistered }: { api: Requ
     void api<FolderListing>('/api/folders').then(value => {
       if (!cancelled && sequence.current === initialSequence) setListing(value);
     }).catch(cause => {
-      if (!cancelled && sequence.current === initialSequence) setBrowseError({ path: '', cause: message(cause) });
+      if (!cancelled && sequence.current === initialSequence) setBrowseError({ path: '', cause: errorMessage(cause) });
     }).finally(() => {
       if (!cancelled && sequence.current === initialSequence) setLoading(false);
     });
@@ -515,7 +515,7 @@ function FolderPicker({ api, execute, busy, onClose, onRegistered }: { api: Requ
     setError('');
     await execute('Repository registered paused.', async () => {
       try { const repo = await api<Repo>('/api/repos', json('POST', { path: listing.path })); onRegistered(repo.id); }
-      catch (cause) { setError(message(cause)); throw cause; }
+      catch (cause) { setError(errorMessage(cause)); throw cause; }
     });
   }
   return <Modal open className="folder-dialog" title={<span className="icon-heading"><FolderOpenIcon size={16} aria-hidden="true" />Choose a repository<Tooltip title="Only permitted roots are browsable. The backend resolves the real execution directory and detects its Git root."><Button type="text" size="small" aria-label="About folder browsing" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></span>} width={720} onCancel={onClose} mask={{ closable: false }} footer={<div className="dialog-actions"><Button icon={<XIcon size={16} aria-hidden="true" />} onClick={onClose}>Cancel</Button><Button type="primary" className="primary" icon={<FolderPlusIcon size={16} aria-hidden="true" />} disabled={busy || loading || !!browseError || !listing?.path} onClick={() => void register()}>Register directory</Button></div>}>
@@ -553,7 +553,7 @@ function SettingsPanel({ settings, api, execute, busy }: { settings: Settings; a
       setDiscovery({ ...result, executable, requestedModel: model });
       if (resetIncompatible) setDraft(current => current.executable === executable && current.model === model && current.thinking && !result.thinkingLevels.includes(current.thinking) ? { ...current, thinking: '' } : current);
     } catch (cause) {
-      if (next === sequence.current) setError(message(cause));
+      if (next === sequence.current) setError(errorMessage(cause));
     } finally {
       if (next === sequence.current) setLoading(false);
     }
@@ -672,7 +672,7 @@ function RunPanel({ run, ticket, repo, api, execute, busy, onClose }: { run: Run
     let active = true;
     api<Run>(`/api/runs/${encode(run.id)}`).then(
       value => { if (active) { setOutput({ transcript: value.transcript, conversation: value.conversation }); setOutputError(''); } },
-      cause => { if (active) setOutputError(`Could not load run output: ${message(cause)}`); },
+      cause => { if (active) setOutputError(`Could not load run output: ${errorMessage(cause)}`); },
     );
     return () => { active = false; };
   }, [api, run.id, outputKey]);

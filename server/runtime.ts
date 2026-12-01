@@ -21,6 +21,7 @@ import { checkOmpMajor } from './drafting';
 import { formAnswer, parseDialogForm } from './form-dialog';
 import { groupMembers, identity, processInfo } from './process-identity';
 import { runSummaries } from './store';
+import { errorMessage } from './errors';
 
 const QUIET_MS = 1_000;
 const TRANSCRIPT_LIMIT = 192_000;
@@ -51,7 +52,6 @@ interface Execution {
   compacting?: boolean;
 }
 
-function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 function key(ticket: Pick<Ticket, 'repoId' | 'id'>) { return `${ticket.repoId}/${ticket.id}`; }
 function privateDir(store: Store, runId: string) { return join(store.dataDir, 'runtime', runId); }
 const redact = redactTranscript;
@@ -103,7 +103,7 @@ export async function inspectWorkspaceHandoff(repo: Repo, runId: string | null =
     if (!files.length) return;
     reason = 'Git changes require operator review. Preserve the work; use an explicitly confirmed Review & commit action or reconcile in your terminal. Done does not clean the working tree.';
   } catch (error) {
-    reason = `Git safety inspection unavailable: ${redact(message(error))}. Restore repository access and Git before rechecking.`;
+    reason = `Git safety inspection unavailable: ${redact(errorMessage(error))}. Restore repository access and Git before rechecking.`;
   }
   return { id: crypto.randomUUID(), runId, detected: Date.now(), files, reason };
 }
@@ -223,7 +223,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     execution.run.transcript = (execution.run.transcript + safe).slice(-TRANSCRIPT_LIMIT);
     persist(execution);
     void appendFile(join(privateDir(store, execution.run.id), 'transcript.log'), safe, { mode: 0o600 }).catch((error: unknown) => {
-      fail(execution, `Could not persist transcript: ${message(error)}`);
+      fail(execution, `Could not persist transcript: ${errorMessage(error)}`);
     });
   }
 
@@ -262,7 +262,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         const leftover = await captureLeftover(store, repo, life.baseline);
         if (leftover.tree === life.leftover.tree) return { baseline: life.baseline, leftover };
         refusal = 'files changed after the failed run stopped';
-      } catch (error) { refusal = message(error); }
+      } catch (error) { refusal = errorMessage(error); }
     }
     const current = store.get('repos', repo.id);
     if (current?.handoff?.id === handoff.id) store.save('repos', { ...current, handoff: { ...current.handoff, continueTicketId: undefined, reason: `Retry cannot continue on the leftover files: ${redact(refusal)}. Use Review & commit to keep them or Discard selected to drop them, then recheck.` } });
@@ -315,7 +315,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         if (status === 'needs_review' && execution.failed) { status = 'failed'; error = execution.failed; }
         if (status !== 'paused' && status !== 'done') await snapshotLeftover(execution.run, execution.repo);
         await captureChanges(execution, status !== 'paused').catch((cause: unknown) => {
-          execution.run.changedFiles = `Could not inspect final changes: ${message(cause)}`;
+          execution.run.changedFiles = `Could not inspect final changes: ${errorMessage(cause)}`;
           const current = store.get('repos', execution.repo.id);
           if (current?.git) store.save('repos', { ...current, handoff: { id: crypto.randomUUID(), runId: execution.run.id, detected: Date.now(), files: [], reason: 'Final Git inspection failed. Restore Git/repository access and explicitly recheck workspace before new work.' } });
           if (status === 'needs_review') { status = 'failed'; error = execution.run.changedFiles; }
@@ -352,7 +352,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         store.notify();
         wake();
       } catch (cause) {
-        execution.run.error = redact(`${error ? `${error}; ` : ''}${message(cause)}`);
+        execution.run.error = redact(`${error ? `${error}; ` : ''}${errorMessage(cause)}`);
         persist(execution);
         execution.stopping = null;
         // Keep the claim in Stopping. Unknown child liveness must never release a slot.
@@ -640,7 +640,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         execution.phaseWork = null;
         if (complete && !execution.stopping) await stop(execution, 'done');
       } else await stop(execution, execution.result.status === 'complete' ? 'needs_review' : 'blocked');
-    } catch (error) { fail(execution, message(error)); }
+    } catch (error) { fail(execution, errorMessage(error)); }
     finally { execution.settling = false; }
   }
 
@@ -729,7 +729,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
                 // Bounce a wrong manifest to the live author instead of failing the run after it exits.
                 const { lifecycle } = execution.run;
                 await captureCandidate(store, execution.repo, lifecycle.baseline, files as string[], lifecycle.previousCandidate).catch((error: unknown) => {
-                  throw new Error(`Report not recorded: ${message(error)}. Fix the files array to list every path changed since this run started (across all attempts, including deletions) and call backlog_result again.`);
+                  throw new Error(`Report not recorded: ${errorMessage(error)}. Fix the files array to list every path changed since this run started (across all attempts, including deletions) and call backlog_result again.`);
                 });
               }
               execution.run.lifecycle.authorFiles = files as string[];
@@ -758,7 +758,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
             queueMicrotask(() => {
               // Without goal mode the author can report before launch setup finishes; never stop it mid-setup.
               execution.phaseWork = execution.initialized.then(() => incomplete ? recoverIncompleteVerification(execution) : recoverBlockedEngineering(execution, record));
-              void execution.phaseWork.catch(error => fail(execution, message(error))).finally(() => { execution.phaseWork = null; });
+              void execution.phaseWork.catch(error => fail(execution, errorMessage(error))).finally(() => { execution.phaseWork = null; });
             });
           } else {
             if (execution.run.lifecycle) {
@@ -769,11 +769,11 @@ export async function createRuntime(store: Store): Promise<Runtime> {
           }
         }
         } catch (error) {
-          execution.conversation.hostResult(frame, message(error), true);
+          execution.conversation.hostResult(frame, errorMessage(error), true);
           persist(execution);
-          execution.rpc?.send({ type: 'host_tool_result', id: frame.id, isError: true, result: { content: [{ type: 'text', text: redact(message(error)) }] } });
+          execution.rpc?.send({ type: 'host_tool_result', id: frame.id, isError: true, result: { content: [{ type: 'text', text: redact(errorMessage(error)) }] } });
         }
-      }).catch(error => fail(execution, message(error)));
+      }).catch(error => fail(execution, errorMessage(error)));
     }
     if (frame.type === 'host_uri_request') {
       execution.rpc?.send({ type: 'host_uri_result', id: frame.id, isError: true, error: 'No host URI access is registered' });
@@ -863,7 +863,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         },
         onFrame: (frame) => onFrame(execution, frame),
         onStderr: (text) => { execution.conversation.stderr(text); persist(execution); },
-        onFailure: (error) => { if (execution.rpc && (!run.lifecycle || ['implementing', 'correcting', 'recovering'].includes(run.lifecycle.phase))) fail(execution, message(error)); },
+        onFailure: (error) => { if (execution.rpc && (!run.lifecycle || ['implementing', 'correcting', 'recovering'].includes(run.lifecycle.phase))) fail(execution, errorMessage(error)); },
       });
       execution.rpc = rpc;
       if (execution.stopping) { execution.setup = false; execution.initializedResolve(); return; }
@@ -1037,7 +1037,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
           persist(execution);
           if (current.isSettled === true) await settled(execution);
         })().catch((error: unknown) => {
-          if (!run.lifecycle || ['implementing', 'correcting', 'recovering'].includes(run.lifecycle.phase)) fail(execution, message(error));
+          if (!run.lifecycle || ['implementing', 'correcting', 'recovering'].includes(run.lifecycle.phase)) fail(execution, errorMessage(error));
         }).finally(() => { execution.polling = false; });
       }, 3_000);
       await settled(execution);
@@ -1045,7 +1045,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
       execution.setup = false;
       execution.initializedResolve();
       if (continuing) throw error;
-      await stop(execution, 'failed', redact(message(error)));
+      await stop(execution, 'failed', redact(errorMessage(error)));
     } finally {
       execution.setup = false;
       execution.initializedResolve();
@@ -1079,7 +1079,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
             }
           }
         } catch (error) {
-          if (!await processGone(run)) uncertain = `Cannot prove surviving OMP identity: ${message(error)}. Inspect original child work manually`;
+          if (!await processGone(run)) uncertain = `Cannot prove surviving OMP identity: ${errorMessage(error)}. Inspect original child work manually`;
         }
       }
       if (uncertain) {
@@ -1102,7 +1102,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
               store.save('runs', run); updateTicket(run, 'done'); store.notify();
               continue;
             }
-          } catch (error) { run.lifecycle.exception = `Publication reconciliation requires assistance: ${redact(message(error))}`; }
+          } catch (error) { run.lifecycle.exception = `Publication reconciliation requires assistance: ${redact(errorMessage(error))}`; }
         }
         run.status = 'interrupted'; run.error = 'Backend or process interrupted this run. Review partial changes and explicitly retry; no actions were replayed.';
         if (run.lifecycle) {
@@ -1145,7 +1145,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     await recover();
     for (const execution of executions.values()) {
       if (execution.run.lifecycle && !execution.stopping) {
-        try { guard(execution); } catch (error) { void stop(execution, 'blocked', message(error)); }
+        try { guard(execution); } catch (error) { void stop(execution, 'blocked', errorMessage(error)); }
       }
       if (execution.run.status === 'stopping' && !execution.stopping) void stop(execution, 'interrupted', execution.run.error);
     }
@@ -1208,13 +1208,13 @@ export async function createRuntime(store: Store): Promise<Runtime> {
           });
           if (claimed) {
             store.notify();
-            void launch(claimed.run, claimed.repo, claimed.ticket, false, claimed).catch(error => fail(claimed, message(error)));
+            void launch(claimed.run, claimed.repo, claimed.ticket, false, claimed).catch(error => fail(claimed, errorMessage(error)));
             break;
           }
         } catch (error) {
-          if (message(error) === 'Another workspace operation is in progress') { wake(); break; }
+          if (errorMessage(error) === 'Another workspace operation is in progress') { wake(); break; }
           const current = store.get('repos', repo.id);
-          if (current) store.save('repos', { ...current, handoff: { id: crypto.randomUUID(), runId: null, detected: Date.now(), files: [], reason: `Workspace admission blocked: ${redact(message(error))}` } });
+          if (current) store.save('repos', { ...current, handoff: { id: crypto.randomUUID(), runId: null, detected: Date.now(), files: [], reason: `Workspace admission blocked: ${redact(errorMessage(error))}` } });
           break;
         }
         if (store.get('repos', repo.id)?.handoff) break;
@@ -1226,7 +1226,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     if (closed) return;
     clearTimeout(debounce);
     debounce = setTimeout(() => { void reconcile().catch((error: unknown) => {
-      const current = message(error);
+      const current = errorMessage(error);
       if (lastError !== current) { console.error(`Scheduler reconciliation failed: ${redact(current)}`); lastError = current; }
     }); }, QUIET_MS);
   }
@@ -1257,7 +1257,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         await rpc.command('compact', {}, 10 * 60_000);
       } catch (error) {
         if (owns(execution) && !execution.stopping && execution.run.progress) {
-          execution.run.progress.compaction = { ...execution.run.progress.compaction, active: false, sampled: Date.now(), lastEvent: `Requested OMP compaction failed: ${redact(message(error)).slice(0, 1000)}` };
+          execution.run.progress.compaction = { ...execution.run.progress.compaction, active: false, sampled: Date.now(), lastEvent: `Requested OMP compaction failed: ${redact(errorMessage(error)).slice(0, 1000)}` };
           persist(execution);
         }
       } finally {
@@ -1269,7 +1269,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         if (state.isSettled !== true || state.hasPendingAsyncWork === true) return;
         if (execution.result) { void settled(execution); return; }
         await rpc.command('prompt', { message: `Context was compacted at the operator's request. Continue ticket ${execution.ticket.id} at revision ${execution.run.revision} from where you left off, within the same rules. Submit backlog_result when the ticket is complete or blocked.` });
-      } catch (error) { fail(execution, message(error)); }
+      } catch (error) { fail(execution, errorMessage(error)); }
     })();
   }
 
@@ -1304,7 +1304,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
             await snapshotLeftover(run, repo);
             handoff = await inspectWorkspaceHandoff(repo, run.id);
           } catch (error) {
-            handoff = { id: crypto.randomUUID(), runId: run.id, detected: Date.now(), files: [], reason: `Canceled workspace requires explicit reconciliation: ${redact(message(error))}` };
+            handoff = { id: crypto.randomUUID(), runId: run.id, detected: Date.now(), files: [], reason: `Canceled workspace requires explicit reconciliation: ${redact(errorMessage(error))}` };
           }
           const current = store.get('repos', repo.id);
           if (current && handoff) store.save('repos', { ...current, handoff });
@@ -1355,11 +1355,11 @@ export async function createRuntime(store: Store): Promise<Runtime> {
           const complete = await execution.phaseWork;
           execution.phaseWork = null;
           if (complete && !execution.stopping) await stop(execution, 'done');
-        } catch (error) { fail(execution, message(error)); }
+        } catch (error) { fail(execution, errorMessage(error)); }
         finally { execution.settling = false; }
         return;
       }
-      await launch(execution.run, execution.repo, ticket, true, execution).catch(error => fail(execution, message(error)));
+      await launch(execution.run, execution.repo, ticket, true, execution).catch(error => fail(execution, errorMessage(error)));
     } finally {
       if (controls.get(runId) === completed.promise) controls.delete(runId);
       completed.resolve();

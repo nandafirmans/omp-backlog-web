@@ -14,6 +14,7 @@ import { acceptedComposerText, mergeWorkspaceRuntime } from './agentWorkspaceSta
 import { clearPendingTurn, pendingAgentTurn, pendingTurnBody, readPendingTurn, storePendingTurn, type PendingAgentTurn } from './pendingAgentTurn';
 import ModelPicker from './ModelPicker';
 import './AgentTicketDraft.css';
+import { errorMessage } from '../server/errors';
 
 interface Props {
   repoId: string;
@@ -28,7 +29,6 @@ interface Props {
 }
 
 const json = (body: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(body) });
-const failure = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const clarificationPrefix = 'Clarification for ticket creation from assistant response';
 const clarificationSuffix = '\n\nApply my answers (';
 const legacyExtractionPrefix = 'Generate scoped task proposals from our saved discussion';
@@ -169,7 +169,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
       if (turn?.replyResponseIndex !== undefined && turn.composerText !== undefined) {
         setReplies({ [turn.replyResponseIndex]: turn.composerText });
       }
-    }).catch(cause => { if (alive.current) { setError(failure(cause)); setPendingCheckFailed(true); } });
+    }).catch(cause => { if (alive.current) { setError(errorMessage(cause)); setPendingCheckFailed(true); } });
     setBatchOperations(value.batchOperations ?? []);
     setResponseOperations(value.responseOperations ?? []);
     setEligibleResponseIndices(value.eligibleResponseIndices ?? []);
@@ -202,7 +202,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         const value = await api<AgentWorkspaceSnapshot>(root, json({}));
         if (!cancelled) load(value);
       }
-    }).catch(cause => { if (!cancelled) setError(failure(cause)); }).finally(() => { if (!cancelled) { locked.current = false; setOperation(''); } });
+    }).catch(cause => { if (!cancelled) setError(errorMessage(cause)); }).finally(() => { if (!cancelled) { locked.current = false; setOperation(''); } });
     return () => {
       cancelled = true; alive.current = false;
       locked.current = false;
@@ -222,7 +222,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     const timer = window.setTimeout(() => {
       void api<AgentWorkspaceSnapshot>(path).then(value => {
         if (!cancelled) setResponseOperations(value.responseOperations ?? []);
-      }).catch(cause => { if (!cancelled) setError(`Could not check ticket creation: ${failure(cause)}. Use Check ticket creation to refresh the saved status; generation has not been retried.`); });
+      }).catch(cause => { if (!cancelled) setError(`Could not check ticket creation: ${errorMessage(cause)}. Use Check ticket creation to refresh the saved status; generation has not been retried.`); });
     }, 1000);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [api, path, responseOperations]);
@@ -254,7 +254,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         if (value.draft?.status !== 'busy') { remember(value.workspace); return; }
       } catch (cause) {
         if (cancelled) return;
-        setError(`Status check failed: ${failure(cause)}. Available editors remain untouched; checking again without replaying the turn.`);
+        setError(`Status check failed: ${errorMessage(cause)}. Available editors remain untouched; checking again without replaying the turn.`);
       }
       timer = window.setTimeout(() => void poll(), 700);
     };
@@ -267,7 +267,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     locked.current = true; setOperation(name); setError('');
     setComposerPanel(current => current === 'closed' ? undefined : current);
     try { await work(); }
-    catch (cause) { if (alive.current) setError(failure(cause)); }
+    catch (cause) { if (alive.current) setError(errorMessage(cause)); }
     finally { locked.current = false; if (alive.current) setOperation(''); }
   }
 
@@ -385,7 +385,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
       await reconcilePending(turn);
     } catch (cause) {
       // A failed HTTP request says nothing about provider acceptance.
-      if (alive.current) setError(`Send outcome uncertain: ${failure(cause)}. Check the saved request before retrying.`);
+      if (alive.current) setError(`Send outcome uncertain: ${errorMessage(cause)}. Check the saved request before retrying.`);
       await reconcilePending(turn).catch(() => undefined);
     }
   }
@@ -421,7 +421,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
       setCopiedIndex(index);
       window.setTimeout(() => setCopiedIndex(current => current === index ? undefined : current), 1500);
     } catch (cause) {
-      setError(`Could not copy response: ${failure(cause)}`);
+      setError(`Could not copy response: ${errorMessage(cause)}`);
     }
   }
 

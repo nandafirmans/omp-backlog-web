@@ -9,10 +9,10 @@ import type { RequestApi } from './Workspace';
 import WorkspaceDiff from './WorkspaceDiff';
 import { fileTree } from './fileTree';
 import type { FileTreeNode } from './fileTree';
+import { errorMessage } from '../server/errors';
 
 interface Props { repo: Repo; api: RequestApi; disabled: boolean; onCommitted: () => Promise<void> }
 const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
-const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const fileIcons: Record<string, Icon> = {
   ts: FileTsIcon, mts: FileTsIcon, cts: FileTsIcon, tsx: FileTsxIcon, js: FileJsIcon, mjs: FileJsIcon, cjs: FileJsIcon, jsx: FileJsxIcon,
   css: FileCssIcon, scss: FileCssIcon, html: FileHtmlIcon, md: FileMdIcon, mdx: FileMdIcon, py: FilePyIcon, rs: FileRsIcon, sql: FileSqlIcon,
@@ -79,7 +79,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
   async function reload() {
     setBusy(true); setError(''); setReceipt(undefined); setReview(undefined); setSelected([]); setConfirming(false);
     try { show(await request()); }
-    catch (cause) { setError(errorText(cause)); }
+    catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
 
@@ -91,7 +91,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
       const promise = request().finally(() => { if (initial.current === promise) initial.current = undefined; });
       initial.current = promise;
     }
-    initial.current.then(value => { if (current) show(value); }, cause => { if (current) setError(errorText(cause)); });
+    initial.current.then(value => { if (current) show(value); }, cause => { if (current) setError(errorMessage(cause)); });
     return () => { current = false; };
   }, [handoffId, disabled, request, show]);
 
@@ -112,7 +112,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
       const result = await api<{ message: string }>(`/api/repos/${encodeURIComponent(repo.id)}/workspace-commit-message`, json({ handoffId, reviewId: review.id, files: selected }));
       generated = result.message;
       setMessage(generated);
-    } catch (cause) { setGenerateError(errorText(cause)); return; }
+    } catch (cause) { setGenerateError(errorMessage(cause)); return; }
     finally { setGenerating(false); }
     await commit(generated);
   }
@@ -124,7 +124,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
       const result = await api<{ commit: string }>(`/api/repos/${encodeURIComponent(repo.id)}/workspace-commit`, json({ handoffId, reviewId: review.id, files: selected, message: commitMessage, confirm: true }));
       setReceipt({ kind: 'commit', commit: result.commit, subject: commitMessage.trim().split('\n')[0], files: selected.length }); setReview(undefined); setSelected([]); setMessage(''); setConfirming(false);
       await onCommitted();
-    } catch (cause) { setError(errorText(cause)); setReview(undefined); setSelected([]); setConfirming(false); return; }
+    } catch (cause) { setError(errorMessage(cause)); setReview(undefined); setSelected([]); setConfirming(false); return; }
     finally { setBusy(false); }
     // Recheck right away: if Git is now clean the gate releases and we return to the board; otherwise the receipt shows why.
     await recheck();
@@ -149,7 +149,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
       const result = await api<{ files: number; backup: string }>(`/api/repos/${encodeURIComponent(repo.id)}/workspace-discard`, json({ handoffId, reviewId: review.id, files: selected, confirm: true }));
       setReceipt({ kind: 'discard', backup: result.backup, files: result.files }); setReview(undefined); setSelected([]); setMessage(''); setConfirming(false);
       await onCommitted();
-    } catch (cause) { setError(errorText(cause)); setReview(undefined); setSelected([]); setConfirming(false); return; }
+    } catch (cause) { setError(errorMessage(cause)); setReview(undefined); setSelected([]); setConfirming(false); return; }
     finally { setBusy(false); }
     await recheck();
   }
@@ -161,7 +161,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
       await api(`/api/repos/${encodeURIComponent(repo.id)}/reconcile-workspace`, json({ handoffId }));
       await onCommitted();
       void navigate(boardPath);
-    } catch (cause) { setRecheckError(errorText(cause)); }
+    } catch (cause) { setRecheckError(errorMessage(cause)); }
     finally { setRechecking(false); }
   }
 

@@ -12,6 +12,7 @@ import type { RequestApi } from './Workspace';
 import { isThemeMode, themeModes, themes } from './themes';
 import { coalesce } from './coalesce';
 import type { ThemeMode } from './themes';
+import { errorMessage } from '../server/errors';
 
 interface Session { authenticated: boolean; configured: boolean; csrf: string }
 const downloadUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(plan)}`;
@@ -97,7 +98,7 @@ export default function App() {
     async function connect() {
       try { await readSession(); }
       catch (cause) {
-        if (active) { setError(cause instanceof Error ? cause.message : String(cause)); setConnection('Unavailable'); }
+        if (active) { setError(errorMessage(cause)); setConnection('Unavailable'); }
       }
     }
     void connect();
@@ -107,7 +108,7 @@ export default function App() {
   useEffect(() => {
     if (!session?.authenticated) return;
     let active = true;
-    const report = (cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : String(cause)); };
+    const report = (cause: unknown) => { if (active) setError(errorMessage(cause)); };
     const events = new EventSource('/api/events');
     const update = () => { void refresh().catch(report); };
     const reconnect = () => {
@@ -137,14 +138,14 @@ export default function App() {
       const result = await api<{ csrf: string }>('/api/login', { method: 'POST', body: JSON.stringify({ username: fields.get('username'), password: fields.get('password') }) });
       csrf.current = result.csrf;
       await readSession();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { setError(errorMessage(cause)); }
     finally { setLoggingIn(false); }
   }
 
   async function logout() {
     setError('');
     try { await api('/api/logout', { method: 'POST' }); await readSession(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    catch (cause) { setError(errorMessage(cause)); }
   }
 
   const run = snapshot?.runs.find(item => item.id === runId);

@@ -13,6 +13,7 @@ import { getCM, vim } from '@replit/codemirror-vim';
 import { mentionAt } from './mentions';
 import type { UploadAttachments } from './attachments';
 import './MarkdownEditor.css';
+import { errorMessage } from '../server/errors';
 
 interface Props {
   value: string;
@@ -154,7 +155,7 @@ export default function MarkdownEditor({ value, onChange, repoId, api, disabled 
         };
       } catch (cause) {
         if (!controller.signal.aborted && !context.aborted && !disposed && current === generation) {
-          notice(`Completion failed: ${cause instanceof Error ? cause.message : String(cause)}. Press Ctrl-Space to retry; your text is unchanged.`, true);
+          notice(`Completion failed: ${errorMessage(cause)}. Press Ctrl-Space to retry; your text is unchanged.`, true);
         }
         return null;
       } finally {
@@ -184,7 +185,7 @@ export default function MarkdownEditor({ value, onChange, repoId, api, disabled 
         });
         setAttachmentNotice(latest.current.onSubmit ? 'Attachments ready to send.' : 'Attachment references inserted. Save the Markdown explicitly.');
       }).catch(cause => {
-        if (!disposed) { setAttachmentNotice(cause instanceof Error ? cause.message : String(cause)); setAttachmentError(true); }
+        if (!disposed) { setAttachmentNotice(errorMessage(cause)); setAttachmentError(true); }
       }).finally(() => pastePositions.delete(position));
     };
     const view = new EditorView({
