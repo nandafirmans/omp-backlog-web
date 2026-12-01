@@ -6,7 +6,8 @@ import type { Repo, Runtime, Settings, Store } from './contracts';
 import { THINKING_LEVELS, isClaimed } from './contracts';
 import { database, digest, runSummaries, subscribe, token, within } from './store';
 import { batchInactive, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, deleteTickets, reconcileTickets, ticketDirectory, uploadAttachment, validAttachmentName, writeTicket } from './tickets';
-import { HttpError, json } from './http';
+import { HttpError, json, string } from './http';
+import { applyTicketAction } from './ticket-actions';
 import { completions } from './completions';
 import { requestOrigin, parseRemoteOrigin } from './access';
 import { proofDownload } from './evidence';
@@ -15,7 +16,7 @@ import { discoverExecutionModels } from './drafting';
 import { handleAgentWorkspaceRequest } from './agent-workspaces';
 import { ticketPublications } from './batch-publication';
 import { commitWorkspace, discardWorkspace, draftCommitMessage, reviewWorkspace, workspaceOperation } from './workspace-commit';
-import { reviewRecovery, saveRecoveryNote } from './recovery';
+import { saveRecoveryNote } from './recovery';
 import { parseExecutionOverrides } from './execution';
 import { checkSuggestions, saveCompletionPolicy, trialCheck } from './autonomy-policy';
 import { assertWorkspaceIdentity, claimedWorkspaceConflict } from './workspace-identity';
@@ -45,7 +46,6 @@ async function limitedBody(request: Request, maximum: number): Promise<Uint8Arra
   for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.length; }
   return output;
 }
-function string(value: unknown, field: string, max = 10000): string { if (typeof value !== 'string' || value.length > max) throw new HttpError(400, `Invalid ${field}`); return value; }
 export async function permittedPath(store: Store, requested: string): Promise<string> {
   const path = await realpath(resolve(requested)).catch(() => { throw new HttpError(400, 'Directory does not exist or cannot be accessed'); });
   const roots = await Promise.all(store.settings().roots.map(root => realpath(root).catch(() => null)));
@@ -295,48 +295,7 @@ export function createApi(store: Store, runtime: Runtime, remoteOrigin?: string)
         const ticket = store.get('tickets', `${segments[2]}/${segments[3]}`);
         if (!ticket || ticket.removed || inactive(ticket.repoId, ticket.id)) throw new HttpError(404, 'Ticket not found');
         if (input.revision !== ticket.revision) throw new HttpError(409, 'Requirements changed; review the current revision first');
-        const action = string(input.action, 'action', 20);
-        if (['approve', 'retry', 'recover', 'changes'].includes(action) && (input.executionVersion ?? null) !== (ticket.executionVersion ?? null)) throw new HttpError(409, 'Ticket execution settings changed; review the model and budget before queuing work');
-        if ((action === 'reorder' || input.order !== undefined) && (typeof input.order !== 'number' || !Number.isFinite(input.order))) throw new HttpError(400, 'Invalid order');
-        if (['approve', 'retry'].includes(action) && ['blocked', 'draft'].includes(ticket.status) && ticket.runId && store.get('runs', ticket.runId)?.status === 'blocked') throw new HttpError(409, 'Review recovery instructions on the blocked ticket before retrying');
-        if (action === 'approve') { if (ticket.error) throw new HttpError(400, ticket.error); if (['running', 'stopping', 'paused', 'needs_review', 'done', 'interrupted', 'failed', 'blocked'].includes(ticket.status)) throw new HttpError(409, 'Use the appropriate review, retry, or run control action'); ticket.approvedRevision = ticket.revision; ticket.status = 'ready'; }
-        else if (action === 'recover') {
-          if (ticket.error) throw new HttpError(400, ticket.error);
-          const run = reviewRecovery(store, ticket, input);
-          ticket.approvedRevision = ticket.revision; ticket.status = 'ready';
-          if (typeof input.order === 'number') ticket.order = input.order;
-          store.transaction(() => { store.save('runs', run); store.save('tickets', ticket); });
-          runtime.wake(); return json(ticket);
-        }
-        else if (action === 'retry') { if (ticket.status === 'blocked') throw new HttpError(409, 'Review recovery instructions on the blocked ticket before retrying'); if (!['failed', 'interrupted', 'draft'].includes(ticket.status)) throw new HttpError(409, 'This ticket cannot be retried'); if (ticket.error) throw new HttpError(400, ticket.error); ticket.approvedRevision = ticket.revision; ticket.status = 'ready';
-          // The gate holds this ticket's own partial work; let only its retry build on it.
-          const repo = store.get('repos', ticket.repoId);
-          if (repo?.handoff?.files.length && ticket.runId && repo.handoff.runId === ticket.runId) store.save('repos', { ...repo, handoff: { ...repo.handoff, continueTicketId: ticket.id } });
-        }
-        else if (action === 'done' || action === 'changes') {
-          const run = ticket.runId ? store.get('runs', ticket.runId) : undefined;
-          if (ticket.status !== 'needs_review' || !run || run.revision !== ticket.revision) throw new HttpError(409, 'Only evidence for this revision may be reviewed');
-          if (run.lifecycle && !['assistance', 'complete'].includes(run.lifecycle.phase)) throw new HttpError(409, 'Autonomous lifecycle still owns this candidate; pause or disable completion authority before operator review');
-          if (action === 'done') { if (!run.evidence.length) throw new HttpError(409, 'Review requires recorded acceptance evidence'); ticket.status = 'done'; run.status = 'done'; }
-          else {
-            const feedback = string(input.feedback, 'review feedback', 4000).trim();
-            if (!feedback) throw new HttpError(400, 'Describe the required changes before queuing another attempt');
-            run.reviewFeedback = { message: feedback, recorded: Date.now() };
-            ticket.status = 'ready'; ticket.approvedRevision = ticket.revision;
-            const repo = store.get('repos', ticket.repoId);
-            if (repo?.handoff?.files.length && repo.handoff.runId === run.id && repo.completion?.mode !== 'autonomous') store.save('repos', { ...repo, handoff: { ...repo.handoff, continueTicketId: ticket.id } });
-          }
-          store.save('runs', run);
-        } else if (action === 'unapprove') {
-          if (ticket.status !== 'ready') throw new HttpError(409, 'Only Ready tickets can move back to Draft');
-          // Hold too: Automatic mode would otherwise start a Draft without approval.
-          ticket.status = 'draft'; ticket.approvedRevision = null; ticket.creationHold = true;
-          const repo = store.get('repos', ticket.repoId);
-          if (repo?.handoff?.continueTicketId === ticket.id) store.save('repos', { ...repo, handoff: { ...repo.handoff, continueTicketId: undefined } });
-        } else if (action !== 'reorder') throw new HttpError(400, 'Unknown ticket action');
-        if (action === 'approve' || action === 'retry') delete ticket.creationHold;
-        if (typeof input.order === 'number') ticket.order = input.order;
-        store.save('tickets', ticket); runtime.wake(); return json(ticket);
+        const updated = applyTicketAction(store, ticket, input); runtime.wake(); return json(updated);
       }
       if (segments[1] === 'runs' && segments[2]) {
         const run = store.get('runs', segments[2]); if (!run) throw new HttpError(404, 'Run not found');
