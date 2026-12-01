@@ -1,9 +1,9 @@
 import { Tag } from 'antd';
-import type { Run } from '../server/contracts';
+import type { RunSummary } from '../server/contracts';
 import { lifecycleLabels } from './lifecyclePresentation';
 import RecoveryHistory from './RecoveryHistory';
 
-export default function LifecycleProgress({ run }: { run: Run }) {
+export default function LifecycleProgress({ run }: { run: RunSummary }) {
   const lifecycle = run.lifecycle;
   if (!lifecycle) return null;
   const { policy, phase, candidate, publication } = lifecycle;

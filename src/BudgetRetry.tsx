@@ -1,13 +1,13 @@
 import { ArrowCounterClockwiseIcon, CoinsIcon, XIcon } from '@phosphor-icons/react';
 import { Button, InputNumber, Modal } from 'antd';
-import type { Run, Ticket } from '../server/contracts';
+import type { RunSummary, Ticket } from '../server/contracts';
 import type { RequestApi } from './Workspace';
 
-export const budgetExhausted = (run: Run) => run.status === 'failed' && !!run.error?.startsWith('Execution token budget exhausted');
+export const budgetExhausted = (run: RunSummary) => run.status === 'failed' && !!run.error?.startsWith('Execution token budget exhausted');
 const encode = encodeURIComponent;
 const MAX_BUDGET = 10000000;
 
-interface Props { run: Run; ticket: Ticket; api: RequestApi; execute: (notice: string, work: () => Promise<void>) => Promise<boolean>; busy: boolean }
+interface Props { run: RunSummary; ticket: Ticket; api: RequestApi; execute: (notice: string, work: () => Promise<void>) => Promise<boolean>; busy: boolean }
 
 /** Failed-by-budget run: raise this ticket's cap and queue a fresh, reviewed retry in one confirmed step. */
 export default function BudgetRetry({ run, ticket, api, execute, busy }: Props) {

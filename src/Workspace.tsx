@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Button, Checkbox, Input, InputNumber, message as toastApi, Modal, Radio, Segmented, Select, Tabs, Tag, Tooltip } from 'antd';
 import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, ArrowsInIcon, ArrowDownIcon, ArrowSquareOutIcon, ArrowUpIcon, BrainIcon, CaretRightIcon, ChatCircleDotsIcon, CheckCircleIcon, ClockCounterClockwiseIcon, CodeIcon, CoinsIcon, CopyIcon, CpuIcon, DownloadSimpleIcon, EyeIcon, FileTextIcon, FloppyDiskIcon, FolderIcon, FolderOpenIcon, FolderPlusIcon, FolderSimpleIcon, GaugeIcon, GearSixIcon, GitBranchIcon, GitCommitIcon, HouseLineIcon, InfoIcon, LightningIcon, ListChecksIcon, PaperclipIcon, PaperPlaneRightIcon, PauseIcon, PencilSimpleIcon, PlayIcon, PlusIcon, RobotIcon, SealCheckIcon, ShieldCheckIcon, SlidersIcon, StackIcon, TerminalWindowIcon, TicketIcon, TimerIcon, TreeStructureIcon, WarningCircleIcon, XIcon } from '@phosphor-icons/react';
 import { Link, useBlocker, useLinkClickHandler, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import type { Dialog, Mode, Repo, Run, Settings, Snapshot, Ticket } from '../server/contracts';
+import type { Dialog, Mode, Repo, Run, RunSummary, Settings, Snapshot, Ticket } from '../server/contracts';
 import { isClaimed } from '../server/contracts';
 import type { DialogForm as ParsedForm, FormField } from '../server/form-dialog';
 import { attachmentReference } from './attachments';
@@ -170,7 +170,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
   </>;
 }
 
-function RunControls({ run, api, execute, busy }: { run: Run; api: RequestApi; execute: Execute; busy: boolean }) {
+function RunControls({ run, api, execute, busy }: { run: RunSummary; api: RequestApi; execute: Execute; busy: boolean }) {
   const [modal, modalContext] = Modal.useModal();
   async function cancel() {
     if (!await modal.confirm({ title: `Cancel run ${run.ticketId}?`, autoFocusButton: 'cancel', okText: 'Cancel selected run', okButtonProps: { danger: true }, cancelText: 'Keep run', content: 'This stops only the selected run. Partial work remains in its project; completed actions are not rolled back. Other runs and new-start permissions are unchanged.' })) return;
@@ -179,7 +179,7 @@ function RunControls({ run, api, execute, busy }: { run: Run; api: RequestApi; e
   return <>{modalContext}{run.status === 'running' && <Button icon={<PauseIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute('Pause requested. Wait for the selected run to stop.', async () => { await api(`/api/runs/${encode(run.id)}/control`, json('POST', { action: 'pause' })); })}>Pause run</Button>}{run.status === 'running' && <Tooltip title={run.progress?.compaction?.active ? 'Compaction in progress' : 'OMP pauses the current turn, summarizes the context, then the agent keeps going'}><Button icon={<ArrowsInIcon size={16} aria-hidden="true" />} disabled={busy || !!run.dialog || !!run.progress?.compaction?.active} onClick={() => void execute('Compaction requested. The agent continues after OMP compacts its context.', async () => { await api(`/api/runs/${encode(run.id)}/control`, json('POST', { action: 'compact' })); })}>{run.progress?.compaction?.active ? 'Compacting…' : 'Compact now'}</Button></Tooltip>}{run.status === 'paused' && <Button icon={<PlayIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void execute('Explicit run resume requested.', async () => { await api(`/api/runs/${encode(run.id)}/control`, json('POST', { action: 'resume' })); })}>Resume run</Button>}{['running', 'paused'].includes(run.status) && <Button danger icon={<XIcon size={16} aria-hidden="true" />} disabled={busy} onClick={() => void cancel()}>Cancel run</Button>}</>;
 }
 
-interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: Run[]; onCreated: (id: string) => void; onRun: (id: string) => void; assisted?: boolean }
+interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated: (id: string) => void; onRun: (id: string) => void; assisted?: boolean }
 type TicketPublication = { publicationId: string; workspaceId: string; reviewId: string; reviewVersion: number; proposalSetId: string | null; sourcePlanRevisionId: string | null; taskKey: string; dependencies: string[]; originalRevision: string | null };
 const template = '---\nid: T001\ntitle: \ndepends_on: []\n---\n\n[What to change and where.]\n\n[Constraints or reference, if needed.]\n\nDone when:\n- [Observable result.]\n- [How to verify it.]\n';
 /** One line telling the operator what is left before this gate clears. */
@@ -660,10 +660,22 @@ function SettingsPanel({ settings, api, execute, busy }: { settings: Settings; a
   </section>;
 }
 
-function RunPanel({ run, ticket, repo, api, execute, busy, onClose }: { run: Run; ticket?: Ticket; repo?: Repo; api: RequestApi; execute: Execute; busy: boolean; onClose: () => void }) {
+function RunPanel({ run, ticket, repo, api, execute, busy, onClose }: { run: RunSummary; ticket?: Ticket; repo?: Repo; api: RequestApi; execute: Execute; busy: boolean; onClose: () => void }) {
   const section = useRef<HTMLElement>(null);
   useEffect(() => { section.current?.scrollIntoView({ block: 'start', behavior: 'instant' }); section.current?.focus({ preventScroll: true }); }, [run.id]);
   const old = !!ticket && run.revision !== ticket.revision;
+  const [output, setOutput] = useState<Pick<Run, 'transcript' | 'conversation'>>();
+  const [outputError, setOutputError] = useState('');
+  // The snapshot omits run output. A live run streams output without changing its summary, so reload it on every snapshot refresh; a settled run only when its summary changes.
+  const outputKey = isClaimed(run.status) ? run : JSON.stringify(run);
+  useEffect(() => {
+    let active = true;
+    api<Run>(`/api/runs/${encode(run.id)}`).then(
+      value => { if (active) { setOutput({ transcript: value.transcript, conversation: value.conversation }); setOutputError(''); } },
+      cause => { if (active) setOutputError(`Could not load run output: ${message(cause)}`); },
+    );
+    return () => { active = false; };
+  }, [api, run.id, outputKey]);
   const [view, setView] = useState('transcript');
   const unresolvedSummary = useRef<HTMLElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -719,7 +731,7 @@ function RunPanel({ run, ticket, repo, api, execute, busy, onClose }: { run: Run
       {run.status === 'needs_review' && !lifecycleOwnsCompletion(run) && <span className="warning-text">Awaiting human review · not accepted</span>}
     </div>
     <Tabs className="run-views" activeKey={view} onChange={setView} tabBarGutter={12} aria-label="Run sections" items={[
-      { key: 'transcript', label: <span className="icon-heading"><TerminalWindowIcon size={16} aria-hidden="true" />Transcript</span>, forceRender: true, children: <RunTranscript key={run.id} run={run} /> },
+      { key: 'transcript', label: <span className="icon-heading"><TerminalWindowIcon size={16} aria-hidden="true" />Transcript</span>, forceRender: true, children: <>{outputError && <p className="error-banner" role="alert">{outputError}</p>}{output ? <RunTranscript key={run.id} run={{ ...run, ...output }} /> : !outputError && <p className="run-transcript-empty" role="status">Loading run output…</p>}</> },
       { key: 'evidence', label: <span className="icon-heading"><ListChecksIcon size={16} aria-hidden="true" />Evidence ({run.evidence.length + (run.verification?.length ?? 0) + (run.lifecycle?.verification.length ?? 0) + (run.lifecycle?.reviews.length ?? 0)})</span>, forceRender: true, children: <div className="run-evidence">
         <LifecycleProgress run={run} />
         <section className="detail-section"><h3><SealCheckIcon size={16} aria-hidden="true" />Acceptance evidence<Tooltip title="Agent claims, not independent verification. Review every criterion before accepting this revision."><Button type="text" size="small" aria-label="About acceptance evidence" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3>

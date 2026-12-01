@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { Run, Snapshot, Status } from '../server/contracts';
+import type { RunSummary, Snapshot, Status } from '../server/contracts';
 
 const needsYou: Status[] = ['needs_review', 'failed', 'blocked'];
 const labels: Partial<Record<Status, string>> = { needs_review: 'needs review', failed: 'failed', blocked: 'is blocked' };
@@ -8,7 +8,7 @@ const baseTitle = document.title;
 const supported = typeof Notification !== 'undefined';
 
 /** A run needs the operator when it asks a question or its ticket stopped on it for review, failure or a blocker. */
-function waiting(snapshot: Snapshot): Run[] {
+function waiting(snapshot: Snapshot): RunSummary[] {
   return snapshot.runs.filter(run => run.dialog || needsYou.includes(run.status) && snapshot.tickets.some(ticket => ticket.repoId === run.repoId && ticket.id === run.ticketId && ticket.runId === run.id && ticket.status === run.status));
 }
 

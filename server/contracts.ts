@@ -47,7 +47,9 @@ export interface RecoveryContext { sourceRunId: string; sourceRevision: string; 
 export interface Run { id: string; repoId: string; workspace?: WorkspaceIdentity; ticketId: string; revision: string; status: Status; started: number; finished: number | null; pid: number | null; sessionId: string | null; sessionFile: string | null; snapshot: string; transcript: string; conversation?: TranscriptEntry[]; evidence: string[]; blocker: string | null; blockerDetails?: BlockerDetails; recoveryNote?: RecoveryNote; recoveryContext?: RecoveryContext; configuration?: RunConfiguration; changedFiles: string; dialog: Dialog | null; error: string | null; verification?: VerificationReceipt[]; reviewFeedback?: { message: string; recorded: number }; lifecycle?: Lifecycle; progress?: { phase: string; latestAction: string; tokenBudget: number | null; deadline: number; model?: string; thinking?: string; context?: { tokens: number; window: number; sampled: number; basis: string }; compaction?: { enabled?: boolean; active: boolean; sampled: number; lastEvent?: string; lastCompletedAt?: number }; tokens?: { total: number; sampled: number; basis: string; cacheRead?: number } } }
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export interface Settings { executable: string; engineeringMode?: EngineeringMode; model: string; thinking?: string; roots: string[]; timeLimitMinutes: number; tokenBudget: number | null; maxConcurrentTickets: number; paused: boolean }
-export interface Snapshot { repos: Repo[]; tickets: Ticket[]; runs: Run[]; settings: Settings }
+/** A run without its output fields, which grow with every agent message. Read the full run from /api/runs/:id. */
+export type RunSummary = Omit<Run, 'transcript' | 'conversation'>;
+export interface Snapshot { repos: Repo[]; tickets: Ticket[]; runs: RunSummary[]; settings: Settings }
 export interface Store {
   list<K extends keyof Entities>(kind: K): Entities[K][];
   get<K extends keyof Entities>(kind: K, id: string): Entities[K] | undefined;

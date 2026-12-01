@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import type { Entities, Settings, Store } from './contracts';
+import type { Entities, RunSummary, Settings, Store } from './contracts';
 
 const databases = new WeakMap<Store, Database>();
 const events = new WeakMap<Store, EventTarget>();
@@ -19,6 +19,10 @@ export function subscribe(store: Store, callback: () => void): () => void {
   const target = events.get(store)!;
   target.addEventListener('change', callback);
   return () => target.removeEventListener('change', callback);
+}
+/** All runs without transcript and conversation; SQLite drops them so scheduler checks and snapshots stay cheap. */
+export function runSummaries(store: Store): RunSummary[] {
+  return database(store).query<{ value: string }, []>("SELECT json_remove(value,'$.transcript','$.conversation') AS value FROM records WHERE kind='runs' ORDER BY id").all().map(row => JSON.parse(row.value) as RunSummary);
 }
 export function closeStore(store: Store): void { database(store).close(); }
 export function createStore(directory = process.env.OMP_BACKLOG_DATA || join(homedir(), '.local/share/omp-backlog-web')): Store {

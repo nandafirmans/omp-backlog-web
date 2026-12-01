@@ -1,12 +1,12 @@
 import { Tag } from 'antd';
-import type { RecoveryHistory as Attempt, Run } from '../server/contracts';
+import type { RecoveryHistory as Attempt, RunSummary } from '../server/contracts';
 
 const outcomes: Record<Attempt['state'], string> = {
   observed: 'Failure observed', authorized: 'Recovering', dispatched: 'Recovering', paused: 'Recovery paused',
   recovered: 'Recovered', still_blocked: 'Still blocked', needs_assistance: 'Needs assistance',
 };
 
-export default function RecoveryHistory({ run }: { run: Run }) {
+export default function RecoveryHistory({ run }: { run: RunSummary }) {
   const history = run.lifecycle?.recoveryHistory ?? [];
   if (!history.length) return null;
   const total = (run.lifecycle?.authorTokens ?? 0) + (run.lifecycle?.reviewerTokens ?? 0);

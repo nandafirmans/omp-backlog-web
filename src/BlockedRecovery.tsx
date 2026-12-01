@@ -2,13 +2,13 @@ import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, FloppyDiskIcon, WarningC
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'antd';
 import { Link } from 'react-router';
-import type { Repo, Run, Snapshot, Ticket } from '../server/contracts';
+import type { Repo, Run, RunSummary, Snapshot, Ticket } from '../server/contracts';
 import type { RequestApi } from './Workspace';
 import MarkdownEditor from './MarkdownEditor';
 import RecoveryHistory from './RecoveryHistory';
 
 interface Props {
-  repo: Repo; ticket: Ticket; run: Run; api: RequestApi; disabled: boolean;
+  repo: Repo; ticket: Ticket; run: RunSummary; api: RequestApi; disabled: boolean;
   execute: (notice: string, work: () => Promise<void>) => Promise<boolean>;
   onDirtyChange: (dirty: boolean) => void;
 }

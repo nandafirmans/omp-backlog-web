@@ -2,7 +2,7 @@ import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Repo, Store, WorkspaceIdentity } from './contracts';
 import { isClaimed } from './contracts';
-import { within } from './store';
+import { runSummaries, within } from './store';
 import { HttpError } from './http';
 
 const unavailable = () => new HttpError(409, 'Workspace identity is unavailable or changed; restore repository access and inspect before retrying');
@@ -76,7 +76,7 @@ export function workspaceConflict(a: WorkspaceIdentity, b: WorkspaceIdentity): b
 
 export function claimedWorkspaceConflict(store: Store, repo: Repo, identity: WorkspaceIdentity, excludeRunId?: string): boolean {
   if (!valid(identity)) return true;
-  return store.list('runs').some(run => run.id !== excludeRunId && isClaimed(run.status)
+  return runSummaries(store).some(run => run.id !== excludeRunId && isClaimed(run.status)
     && (run.repoId === repo.id || !valid(run.workspace) || workspaceConflict(identity, run.workspace)));
 }
 

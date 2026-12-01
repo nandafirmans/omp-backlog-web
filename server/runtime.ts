@@ -20,6 +20,7 @@ import { workspaceOperation } from './workspace-commit';
 import { checkOmpMajor } from './drafting';
 import { formAnswer, parseDialogForm } from './form-dialog';
 import { groupMembers, identity, processInfo } from './process-identity';
+import { runSummaries } from './store';
 
 const QUIET_MS = 1_000;
 const TRANSCRIPT_LIMIT = 192_000;
@@ -115,7 +116,7 @@ export function eligible(store: Store, repo: Repo, ticket: Ticket) {
   if (ticket.status !== 'ready' && ticket.status !== 'draft') return false;
   if (repo.mode === 'approved' && ticket.approvedRevision !== ticket.revision) return false;
   // Completed/failed/blocked work is never blindly replayed because a file changed.
-  if (ticket.status === 'draft' && store.list('runs').some((run) => run.repoId === repo.id && run.ticketId === ticket.id)) return false;
+  if (ticket.status === 'draft' && runSummaries(store).some((run) => run.repoId === repo.id && run.ticketId === ticket.id)) return false;
   return ticket.dependencies.every((id) => {
     const dependency = store.get('tickets', `${repo.id}/${id}`);
     return dependency && !batchInactive(store, repo.path, id) && !dependency.removed && !dependency.error && dependency.status === 'done';
@@ -159,7 +160,7 @@ export function assertAutonomyAuthority(store: Store, run: Run) {
     || (lifecycle.authorSessionFile !== undefined && lifecycle.authorSessionFile !== run.sessionFile)
     || run.status !== 'running' || (run.workspace
       ? claimedWorkspaceConflict(store, repo, run.workspace, run.id)
-      : store.list('runs').some(other => other.id !== run.id && isClaimed(other.status)))) {
+      : runSummaries(store).some(other => other.id !== run.id && isClaimed(other.status)))) {
     throw new Error('Autonomous authority revoked, requirements changed, or execution ownership lost; assistance required');
   }
   if (run.progress && Date.now() >= run.progress.deadline) throw new Error('Whole-attempt execution deadline exhausted');
@@ -196,7 +197,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     const configured = store.settings().maxConcurrentTickets;
     const capacity = Number.isInteger(configured) && configured >= 1 && configured <= 4 ? configured : 1;
     let claimed = 0;
-    for (const run of store.list('runs')) if (isClaimed(run.status)) claimed++;
+    for (const run of runSummaries(store)) if (isClaimed(run.status)) claimed++;
     return claimed < capacity;
   }
   function executionFor(run: Run, repo: Repo, ticket: Ticket) {
@@ -207,9 +208,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
   }
 
   function persist(execution: Execution) {
-    if (!owns(execution)) return;
-    store.save('runs', execution.run);
-    store.notify();
+    if (owns(execution)) store.save('runs', execution.run);
   }
 
   function updateTicket(run: Run, status: Status, error: string | null = null) {
@@ -958,7 +957,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
         'Ticket mentions are references: for each /skill:NAME, read skill://NAME and follow that installed skill within this ticket scope; if unavailable, report it rather than inventing its instructions. Resolve @path and @"path with spaces" relative to the repository and inspect the referenced files as needed. Mentions never authorize reading credentials, escaping the repository, or bypassing the restrictions above.',
         'Inspect applicable project verification skills under .omp/skills, .agent/skills or .agents/skills and their feature maps. Read relevant mapped journeys; drive each affected entry point independently. Do not require a whole-map maintenance pass for every ticket. Missing required setup or tools stay blocked/unverified; do not install dependencies or weaken repository check policy.',
         'Before completion, call backlog_evidence for each criterion and affected journey: exact criterion, feature, entryPoint, method/command, outcome, details including observed exit status/side effects, and recipe path+hash (or explicit missing-recipe reason). Submit failures/not-run honestly. Recheck the same journey/method after fixes. Optional sanitized png/jpg/txt/json artifacts are base64 bytes, not filesystem paths; never include credentials, cookies, sessions or secrets. All current reported checks must pass for completion; host storage does not attest their truth.',
-        ...store.list('runs').filter(previous => previous.id !== run.id && previous.repoId === repo.id && previous.ticketId === ticket.id && previous.reviewFeedback).sort((a, b) => b.started - a.started).slice(0, 5).map(previous => `Human change request on run ${previous.id}, revision ${previous.revision}${previous.revision !== run.revision ? ' (older requirements; reconcile against current ticket)' : ''}:\n${previous.reviewFeedback!.message}`),
+        ...runSummaries(store).filter(previous => previous.id !== run.id && previous.repoId === repo.id && previous.ticketId === ticket.id && previous.reviewFeedback).sort((a, b) => b.started - a.started).slice(0, 5).map(previous => `Human change request on run ${previous.id}, revision ${previous.revision}${previous.revision !== run.revision ? ' (older requirements; reconcile against current ticket)' : ''}:\n${previous.reviewFeedback!.message}`),
         ...(repo.handoff?.continueTicketId === ticket.id ? ['The working tree still holds the uncommitted changes from your previous attempt at this ticket. Inspect them, then build on them; do not discard or reset them.'] : []),
         ...recoveryObjective(run),
         run.lifecycle ? 'On completion submit backlog_result with exact revision, status:"complete", exact authored files array (every path changed since this run started, across all attempts, including deletions; [] for no-op) and concrete evidence for every criterion. This is an author report ONLY, not acceptance. Then settle. The host independently executes the authorized recipe, launches a fresh restricted reviewer and may publish. Never commit or claim Done. Insufficient subjective evidence stays inconclusive.' : 'On completion call backlog_result with the exact revision, status:"complete", and one {criterion,evidence} per exact criterion below. Evidence must state observed verification, commands/results and relevant files; never claim unperformed checks passed. Visual/subjective criteria remain for human review.',
@@ -1054,8 +1053,10 @@ export async function createRuntime(store: Store): Promise<Runtime> {
   }
 
   async function recover() {
-    for (const run of store.list('runs')) {
-      if (!isClaimed(run.status) || executions.has(run.id) || controls.has(run.id)) continue;
+    for (const summary of runSummaries(store)) {
+      if (!isClaimed(summary.status) || executions.has(summary.id) || controls.has(summary.id)) continue;
+      const run = store.get('runs', summary.id);
+      if (!run) continue;
       if (run.status === 'paused' && !run.pid) continue;
       let uncertain: string | null = null;
       if (run.pid) {
@@ -1157,7 +1158,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     const repos = store.list('repos').sort((a, b) => a.lastStarted - b.lastStarted || a.id.localeCompare(b.id));
     for (const repo of repos) {
       if (closed || store.settings().paused || !hasCapacity()) return;
-      if (store.list('runs').some(run => run.repoId === repo.id && isClaimed(run.status))) continue;
+      if (runSummaries(store).some(run => run.repoId === repo.id && isClaimed(run.status))) continue;
       const tickets = store.list('tickets').filter((ticket) => ticket.repoId === repo.id && eligible(store, repo, ticket)).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
       for (const candidate of tickets) {
         const observed = stable.get(key(candidate));
