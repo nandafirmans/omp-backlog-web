@@ -4,7 +4,7 @@ import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { Dialog, HostVerification, RecoveryHistory, Repo, Run, Runtime, Status, Store, Ticket } from './contracts';
-import { isClaimed } from './contracts';
+import { isClaimed, runEngineeringMode } from './contracts';
 import { batchInactive, reconcileTickets, snapshotTicket } from './tickets';
 import { accountedTokens, object, RpcProcess } from './rpc';
 import type { Frame } from './rpc';
@@ -391,7 +391,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     const previous = lifecycle.recoveryHistory?.find(record => record.source === source && record.fingerprint === fingerprint && record.state === 'observed');
     if (previous) return previous;
     const record: RecoveryHistory = {
-      id: crypto.randomUUID(), runId: run.id, ticketId: run.ticketId, revision: run.revision, engineeringMode: run.configuration?.engineeringMode ?? 'pstack',
+      id: crypto.randomUUID(), runId: run.id, ticketId: run.ticketId, revision: run.revision, engineeringMode: runEngineeringMode(run.configuration),
       source, category, allowance, state: 'observed', fingerprint, diagnosticFingerprint: recoveryFingerprint(lifecycle.recipeHash, normalized), diagnostic: normalized,
       candidateTree: lifecycle.candidate?.tree, ordinal: 0, strategy: '', instructions: '', recorded: Date.now(),
       tokensBefore: lifecycle.authorTokens + (lifecycle.reviewerTokens ?? 0), originalEvidence: run.evidence.map(redact),
@@ -809,7 +809,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
     const savedLimits = resume && run.progress ? { tokenBudget: run.progress.tokenBudget, timeLimitMinutes: (run.progress.deadline - run.started) / 60_000 } : {};
     const settings = { ...store.settings(), ...savedLimits, ...(run.configuration ?? {}) };
     // Missing snapshots predate selectable modes and always used pstack.
-    const engineeringMode = run.configuration?.engineeringMode ?? 'pstack';
+    const engineeringMode = runEngineeringMode(run.configuration);
     const engineeringInstructions = engineeringMode === 'pstack' ? PSTACK_ENGINEERING : STANDARD_ENGINEERING;
     run.progress = { phase: resume ? 'Resuming same session' : 'Starting selected ticket', latestAction: 'Host launching OMP', tokenBudget: settings.tokenBudget, deadline: run.started + settings.timeLimitMinutes * 60_000, ...(run.progress?.tokens ? { tokens: run.progress.tokens } : {}), ...(resume && run.progress?.compaction ? { compaction: { ...run.progress.compaction, active: false } } : {}) };
     const remaining = settings.timeLimitMinutes * 60_000 - (Date.now() - run.started);
@@ -1197,7 +1197,7 @@ export async function createRuntime(store: Store): Promise<Runtime> {
               run.configuration = resolveRunConfiguration(store.settings(), fresh);
               if (run.recoveryContext) {
                 const source = store.get('runs', run.recoveryContext.sourceRunId);
-                run.configuration.engineeringMode = source?.configuration?.engineeringMode ?? 'pstack';
+                run.configuration.engineeringMode = runEngineeringMode(source?.configuration);
               }
               if (lifecycle) run.lifecycle = lifecycle;
               store.save('runs', run);

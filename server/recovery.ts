@@ -1,4 +1,5 @@
 import type { BlockerDetails, HostVerification, RecoveryContext, RecoveryHistory, Run, Store, Ticket } from './contracts';
+import { runEngineeringMode } from './contracts';
 import { HttpError } from './http';
 import { redactTranscript } from './transcript';
 import { object } from './rpc';
@@ -146,7 +147,7 @@ export function recoveryObjective(run: Run): string[] {
   if (!context || context.note.revision !== run.revision || !context.note.reviewed) return [];
   return [
     `Reviewed recovery context from blocked run ${context.sourceRunId}, revision ${context.sourceRevision}${context.sourceRevision !== run.revision ? ' (older requirements; reconcile against current ticket)' : ''}. Context is not expanded execution permission; repository policy and all original restrictions still apply. Recheck the prerequisite before repair. Prior evidence is context, not a passing check for this attempt. Never blindly replay uncertain side effects.`,
-    ...(run.configuration?.engineeringMode !== 'standard' && context.playbookReads?.length ? [`Retain the prior pstack playbook and completed investigation. Previously observed playbook reads (tool observations, not proof of adherence): ${context.playbookReads.join(', ')}. The fresh router must retain this methodology context, not choose another workflow to bypass a blocker.`] : []),
+    ...(runEngineeringMode(run.configuration) === 'pstack' && context.playbookReads?.length ? [`Retain the prior pstack playbook and completed investigation. Previously observed playbook reads (tool observations, not proof of adherence): ${context.playbookReads.join(', ')}. The fresh router must retain this methodology context, not choose another workflow to bypass a blocker.`] : []),
     JSON.stringify({ blocker: context.blocker, agentReportedDetails: context.details, partialEvidence: context.evidence, changedFiles: context.changedFiles, operatorRecoveryInstructions: context.note.instructions }),
   ];
 }

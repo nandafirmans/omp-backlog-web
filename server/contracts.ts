@@ -4,6 +4,8 @@ import type { DialogForm } from './form-dialog';
 
 export type Mode = 'paused' | 'approved' | 'automatic';
 export type EngineeringMode = 'standard' | 'pstack';
+/** A run's engineering mode; runs recorded before modes existed all ran pstack. */
+export const runEngineeringMode = (configuration?: { engineeringMode?: EngineeringMode }): EngineeringMode => configuration?.engineeringMode ?? 'pstack';
 export type Status = 'draft' | 'ready' | 'running' | 'stopping' | 'paused' | 'blocked' | 'failed' | 'interrupted' | 'needs_review' | 'done';
 /** Statuses whose run still owns its workspace and a scheduler slot. */
 export const CLAIMED_STATUSES: readonly Status[] = ['running', 'stopping', 'paused'];
