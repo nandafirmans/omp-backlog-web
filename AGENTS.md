@@ -7,6 +7,13 @@
 - `PLAN.md`: scope, delivered work and remaining gates. Do not describe planned work as implemented.
 - `docs/design-language.md`: required reference for frontend changes. Use the project board as the visual baseline; reuse existing Ant Design components, theme tokens, typography, control sizing and responsive patterns.
 
+## Product priorities
+
+- The owner's goal is **hands-off execution on a budget**: tickets run, pass host verification and independent review, and publish without manual steps, on a low-cost model subscription. Weigh every lifecycle design by how many tokens a ticket costs from start to Done.
+- Favour **in-session repair**: when the same author could fix a mistake (a wrong file manifest, a missing report), return it to the live session with a bounded limit. End a run only for unattributable, unsafe or exhausted states, and keep paid-for work recoverable instead of revert-and-retry.
+- Keep Standard engineering mode the default; compute-heavy methodology such as pstack stays opt-in. Prefer cheap host checks and one strong reviewer to extra model calls.
+- Cost savings never relax the safety and acceptance gates below.
+
 ## UI consistency
 
 - Preserve the shared full-width workspace, 24px bold page titles and square bordered surfaces. Use Ant Design's default control heights with the selected compact typography: 13px regular-weight control text. Route-action links match. Do not introduce page-specific display typography or a second component system.
