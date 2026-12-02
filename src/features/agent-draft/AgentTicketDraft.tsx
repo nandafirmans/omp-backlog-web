@@ -1,13 +1,15 @@
-import { memo, useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Drawer, Dropdown, Grid, Input, Modal, Popover, Spin, Tag, Tooltip } from 'antd';
-import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyIcon, GearIcon, PlusIcon, SidebarSimpleIcon, ArrowClockwiseIcon, TrashIcon, ArchiveIcon, DotsThreeIcon, PencilSimpleIcon, StopIcon, XIcon } from '@phosphor-icons/react';
-import Markdown, { defaultUrlTransform } from 'react-markdown';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Checkbox, Drawer, Grid, Input, Modal, Popover, Spin, Tag, Tooltip } from 'antd';
+import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyIcon, GearIcon, PlusIcon, SidebarSimpleIcon, ArrowClockwiseIcon, TrashIcon, StopIcon, XIcon } from '@phosphor-icons/react';
+import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router';
 import type { AgentWorkspace, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseGenerationModels, ResponseOperation } from '../../../shared/agent-workspace-contracts';
 import type { DraftContext, DraftPreparation, DraftSnapshot } from '../../../shared/drafting-contracts';
 import type { UploadAttachments } from '../../lib/attachments';
-import ChatCodeBlock from './ChatCodeBlock';
+import MessageMarkdown from './MessageMarkdown';
+import ChatHistory from './ChatHistory';
+import { asReadable, displayText, legacyExtractionPrefix } from './messageText';
 import MarkdownEditor from '../../components/MarkdownEditor';
 import { jsonRequest, type RequestApi } from '../../lib/http';
 import { acceptedComposerText, mergeWorkspaceRuntime } from './agentWorkspaceState';
@@ -29,37 +31,6 @@ interface Props {
 }
 
 const json = (body: unknown, method = 'POST') => jsonRequest(method, body);
-const clarificationPrefix = 'Clarification for ticket creation from assistant response';
-const clarificationSuffix = '\n\nApply my answers (';
-const legacyExtractionPrefix = 'Generate scoped task proposals from our saved discussion';
-
-/** Shows only the user's own answer for wrapped clarification replies (multipart bodies store CRLF). */
-function displayText(role: string, text: string) {
-  if (role === 'user' && text.startsWith(legacyExtractionPrefix)) return '_Task proposal request (retired feature)_';
-  if (role !== 'user' || !text.startsWith(clarificationPrefix)) return text;
-  const normalized = text.replaceAll('\r\n', '\n');
-  const marker = '\n\nMy answers:\n';
-  const start = normalized.lastIndexOf(marker);
-  if (start < 0) return text;
-  const answer = normalized.slice(start + marker.length);
-  const end = answer.indexOf(clarificationSuffix);
-  return end < 0 ? answer : answer.slice(0, end);
-}
-
-/** Legacy extraction turns saved raw JSON as the reply; show it as a code block instead of a prose wall. */
-function asReadable(role: string, text: string) {
-  const trimmed = text.trim();
-  if (role !== 'assistant' || !trimmed.startsWith('{')) return text;
-  try { return `\`\`\`json\n${JSON.stringify(JSON.parse(trimmed), null, 2)}\n\`\`\``; } catch { return text; }
-}
-
-/** Memoized so typing in the composer does not re-parse every message. */
-const MessageMarkdown = memo(function MessageMarkdown({ text, attachmentBase }: { text: string; attachmentBase?: string }) {
-  return attachmentBase === undefined
-    ? <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: ({ alt }) => <span>Image: {alt || 'attachment'}</span> }}>{text}</Markdown>
-    : <Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => url.startsWith('attachments/') ? `${attachmentBase}/${url.slice('attachments/'.length)}` : defaultUrlTransform(url)} components={{ pre: ChatCodeBlock, img: ({ src, alt }) => <a href={typeof src === 'string' ? src : undefined}>Image: {alt || 'attachment'}</a> }}>{text}</Markdown>;
-});
-
 const emptyMessages: DraftSnapshot['messages'] = [];
 
 export default function AgentTicketDraft({ repoId, api, files, onUpload, onClearFiles, onBeforeWorkspaceChange, onDirtyChange, onBusyChange, disabled = false }: Props) {
@@ -571,25 +542,9 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     try { localStorage.setItem('omp-chat-sidebar', next ? 'collapsed' : 'expanded'); } catch { /* preference is optional */ }
   }
 
-  const history = <div className="agent-history">
-    <Button block icon={<PlusIcon size={16} aria-hidden="true" />} disabled={busy || disabled} onClick={() => openWorkspace()}>New chat</Button>
-    <nav className="agent-history-list" aria-label="Saved conversations">
-      {workspaces.filter(item => showArchived || !item.archived || item.id === workspace?.id).map(item =>
-        <div key={item.id} className="agent-history-row">
-          <Button type="text" className="agent-history-item" aria-current={item.id === workspace?.id ? 'true' : undefined} disabled={busy || disabled} onClick={() => openWorkspace(item.id)}>
-            {item.title}{item.archived ? ' · Archived' : ''}
-          </Button>
-          <Dropdown trigger={['click']} menu={{ items: [
-            { key: 'rename', label: 'Rename…', icon: <PencilSimpleIcon size={16} aria-hidden="true" />, onClick: () => { setRenameValue(item.title); setRenaming(item); } },
-            { key: 'archive', label: item.archived ? 'Restore' : 'Archive…', icon: <ArchiveIcon size={16} aria-hidden="true" />, onClick: () => archive(item) },
-            { type: 'divider' },
-            { key: 'delete', label: 'Delete…', icon: <TrashIcon size={16} aria-hidden="true" />, danger: true, onClick: () => remove(item) },
-          ] }}><Button type="text" className="agent-history-delete" aria-label={`Options for ${item.title}`} icon={<DotsThreeIcon size={18} weight="bold" aria-hidden="true" />} disabled={busy || disabled} /></Dropdown>
-        </div>)}
-      {!workspaces.length && <p className="muted">{operation ? 'Loading conversations…' : 'No saved conversations.'}</p>}
-    </nav>
-    <Button block type="text" icon={<GearIcon size={16} aria-hidden="true" />} onClick={() => { setHistoryOpen(false); setSettingsOpen(true); }}>Chat settings</Button>
-  </div>;
+  const history = <ChatHistory workspaces={workspaces} currentId={workspace?.id} showArchived={showArchived} loading={!!operation} disabled={busy || disabled}
+    onOpen={openWorkspace} onRename={item => { setRenameValue(item.title); setRenaming(item); }} onArchive={archive} onRemove={remove}
+    onSettings={() => { setHistoryOpen(false); setSettingsOpen(true); }} />;
 
   return <section className={`agent-workspace${sidebarCollapsed && screens.md !== false ? ' agent-workspace-collapsed' : ''}`} aria-label="Persistent agent workspace">
     {modalContext}
