@@ -19,3 +19,6 @@ export async function sendRequest<T>(path: string, init: RequestInit | undefined
   }
   return result as T;
 }
+
+/** Runs one operator write with the workspace's shared busy and notice handling; resolves false when it failed. */
+export type Execute = (notice: string, work: () => Promise<void>) => Promise<boolean>;
