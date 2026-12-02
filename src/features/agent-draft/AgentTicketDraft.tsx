@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Drawer, Grid, Input, Modal, Popover, Spin, Tag, Tooltip } from 'antd';
+import { Button, Checkbox, Drawer, Grid, Input, Modal, Popover, Tag, Tooltip } from 'antd';
 import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyIcon, GearIcon, PlusIcon, SidebarSimpleIcon, ArrowClockwiseIcon, TrashIcon, StopIcon, XIcon } from '@phosphor-icons/react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Link } from 'react-router';
 import type { AgentWorkspace, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseGenerationModels, ResponseOperation } from '../../../shared/agent-workspace-contracts';
 import type { DraftContext, DraftPreparation, DraftSnapshot } from '../../../shared/drafting-contracts';
 import type { UploadAttachments } from '../../lib/attachments';
 import MessageMarkdown from './MessageMarkdown';
 import ChatHistory from './ChatHistory';
+import PendingTurnPanel from './PendingTurnPanel';
+import TicketCreationModal, { type PublicationInspection } from './TicketCreationModal';
 import { asReadable, displayText, legacyExtractionPrefix } from './messageText';
 import MarkdownEditor from '../../components/MarkdownEditor';
 import { jsonRequest, type RequestApi } from '../../lib/http';
@@ -72,7 +73,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
   const [generationModel, setGenerationModel] = useState('');
   const [generationThinking, setGenerationThinking] = useState('');
   const [eligibleResponseIndices, setEligibleResponseIndices] = useState<number[]>([]);
-  const [inspections, setInspections] = useState<Record<string, { confirmation: string; state: string; safeToResume: boolean; reasons: string[] }>>({});
+  const [inspections, setInspections] = useState<Record<string, PublicationInspection>>({});
   const [following, setFollowing] = useState(true);
   const conversation = useRef<HTMLDivElement>(null);
   const alive = useRef(true);
@@ -536,6 +537,22 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         {busy && <p className="agent-turn-status" role="status">{operation || 'Discussion turn in progress. Partial output remains available.'}</p>}
           </MarkdownEditor>
         </div>;
+  async function checkTicketStatus() {
+    const value = await api<AgentWorkspaceSnapshot>(path);
+    setResponseOperations(value.responseOperations ?? []);
+  }
+
+  function checkTicketCreation() {
+    void run('Checking ticket creation…', checkTicketStatus);
+  }
+
+  function inspectPublication(id: string, name: string) {
+    void run(name, async () => {
+      const value = await api<PublicationInspection>(`${path}/batch-operations/${encodeURIComponent(id)}/inspect`);
+      setInspections(current => ({ ...current, [id]: value }));
+    });
+  }
+
   function toggleSidebar() {
     const next = !sidebarCollapsed;
     setSidebarCollapsed(next);
@@ -579,21 +596,17 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         <details className="agent-safety-help"><summary>Process &amp; context limits</summary><p>Sending connects automatically. Leaving stops the owned child; saved discussion remains. No turn is replayed automatically. The process is capability-restricted, not an OS sandbox.</p><p>Only bounded recent text and plan context are supplied to new turns. Staged files live only in this tab until sent; reload requires reattaching their bytes.</p></details>
         </div>
       </Modal>
-    {workspace && (pending || (!pendingReady && pendingCheckFailed)) && <aside className="agent-pending-turn" aria-label="Pending Send recovery">
-      <h3>Pending Send recovery</h3>
-      <p>{pending ? `Request ${pending.key} is preserved with its exact message, context selection and upload bytes. A lost response is not a failed model turn.` : 'Saved Sends in this browser could not be read. Check again before sending.'}</p>
-      {pending && <><details><summary>Submitted request</summary><pre>{String(pending.entries.find(entry => entry.name === 'prompt')?.value ?? '')}</pre><p>Started {new Date(pending.createdAt).toLocaleString()}. Composer edits do not change this saved request.</p></details><div className="toolbar">
-        <Button disabled={disabled || !!operation} onClick={() => void run('Checking persisted turn…', async () => { await reconcilePending(pending); })}>Check pending Send</Button>
-        <Button disabled={unavailable || !pendingUnknown} onClick={() => void run('Reconciling exact saved request…', async () => { if (!await reconcilePending(pending)) { if (!connected) await connect(); await submitTurn(pending); } })}>Retry exact saved request</Button>
-        <Button disabled={disabled || !!operation || !pendingUnknown} onClick={() => void run('Resolving unaccepted request…', async () => {
-          const result = await api<{ accepted: boolean; resolved?: boolean }>(`${path}/turns/${encodeURIComponent(pending.key)}/abandon`, json({}));
-          if (result.accepted) { await reconcilePending(pending); return; }
-          if (!result.resolved) throw new Error('Host could not resolve this request. It remains pending.');
-          await clearPendingTurn(pending); setPending(undefined); setPendingUnknown(false);
-        })}>Discard unaccepted request</Button>
-      </div><p className="muted">Retry first checks host state and reuses the original key and bytes. Discard records a host rejection before clearing browser storage, so a delayed request cannot start inference.</p></>}
-      {!pendingReady && <Button disabled={disabled || !!operation} onClick={() => void run('Checking pending storage…', async () => { const turn = await readPendingTurn(workspace.id); setPending(turn); setPendingReady(true); setPendingCheckFailed(false); })}>Check pending storage</Button>}
-    </aside>}
+    {workspace && (pending || (!pendingReady && pendingCheckFailed)) && <PendingTurnPanel pending={pending} storageUnchecked={!pendingReady} unknown={pendingUnknown}
+      disabled={disabled || !!operation} retryUnavailable={unavailable}
+      onCheck={turn => void run('Checking persisted turn…', async () => { await reconcilePending(turn); })}
+      onRetry={turn => void run('Reconciling exact saved request…', async () => { if (!await reconcilePending(turn)) { if (!connected) await connect(); await submitTurn(turn); } })}
+      onDiscard={turn => void run('Resolving unaccepted request…', async () => {
+        const result = await api<{ accepted: boolean; resolved?: boolean }>(`${path}/turns/${encodeURIComponent(turn.key)}/abandon`, json({}));
+        if (result.accepted) { await reconcilePending(turn); return; }
+        if (!result.resolved) throw new Error('Host could not resolve this request. It remains pending.');
+        await clearPendingTurn(turn); setPending(undefined); setPendingUnknown(false);
+      })}
+      onCheckStorage={() => void run('Checking pending storage…', async () => { const turn = await readPendingTurn(workspace.id); setPending(turn); setPendingReady(true); setPendingCheckFailed(false); })} />}
     {(error || snapshot?.error) && <div className="error-banner" role="alert">{error && <p>{error}</p>}{snapshot?.error && snapshot.error !== error && <p>{snapshot.error}</p>}<p>Available edits, files and conversation are preserved. No failed turn is replayed automatically.</p>{workspace && <Button disabled={busy || disabled} onClick={() => void run('Loading saved chat…', async () => { if ((dirty || replyDirty) && !await modal.confirm({ title: 'Replace local editor changes?', content: 'Load the saved chat without merging your local edits or unsent ticket replies. Copy them first if needed. Tab-local attachments remain.', okText: 'Load saved editors', cancelText: 'Keep edits', okButtonProps: { danger: true } })) { setError(error); return; } load(await api<AgentWorkspaceSnapshot>(path), false); })}>Load saved editors…</Button>}</div>}
     {!workspace ? <div className="agent-conversation-empty">{operation ? <><h2>Opening chat</h2><p>Your saved conversation will appear here.</p></> : <><h2>Chat could not be loaded</h2><p>Retry loading the selected conversation.</p><Button disabled={disabled} onClick={() => { if (locked.current) return; locked.current = true; setError(''); setOperation('Loading chats…'); setLoadAttempt(current => current + 1); }}>Retry loading chat</Button></>}</div> : <div className="agent-workspace-columns agent-workspace-columns-discussion">
       <section className="agent-ticket-draft" aria-label="Persistent discussion">
@@ -614,51 +627,12 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
                 })()}
                 <Tooltip title={copiedIndex === index ? 'Copied' : 'Copy'}><Button type="text" aria-label="Copy response" icon={<CopyIcon size={18} aria-hidden="true" />} onClick={() => void copyResponse(index)} /></Tooltip>
                 {retryText !== undefined && <Tooltip title="Retry"><Button type="text" aria-label="Retry last message" icon={<ArrowClockwiseIcon size={18} aria-hidden="true" />} disabled={unavailable || !!pending || !pendingReady} onClick={() => send(undefined, retryText)} /></Tooltip>}
-                <Modal className="agent-generation-modal" title="Ticket creation" destroyOnHidden open={ticketResponse === index} onCancel={() => setTicketResponse(undefined)} footer={<Button onClick={() => setTicketResponse(undefined)}>Back to chat</Button>} width={1040} style={{ top: 24 }} styles={{ body: { maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto' } }}>
-                  <div className="agent-generation">
-                  <p className="muted">From this assistant response. Closing this window does not cancel generation.</p>
-                  <details className="agent-generation-source"><summary>Source response</summary><div className="agent-message-content"><MessageMarkdown text={item.text} /></div></details>
-                  <div role="status" aria-live="polite" className="agent-generation-status">
-                    {(!result && !!operation || result?.state === 'generating' || result?.state === 'publishing') && <Spin size="small" />}
-                    <strong>{!result ? operation ? 'Starting ticket generation…' : 'Ticket status not confirmed' : result.state === 'generating' ? 'Generating tickets…' : result.state === 'publishing' ? 'Saving tickets…' : result.state === 'complete' ? 'Tickets saved' : result.state === 'clarification' ? 'Your input is needed' : result.state === 'blocked' ? 'Saving is blocked' : 'Generation interrupted'}</strong>
-                  </div>
-                  {result?.generation && <p className="muted">Generation model: {result.generation.model.provider}/{result.generation.model.id} · {result.generation.thinking}</p>}
-                  {(error || result?.error) && <div className="error-banner" role="alert">{result?.error && <p>{result.error}</p>}{error && error !== result?.error && <p>{error}</p>}<p>Your conversation and unsent message are preserved. Nothing is retried automatically.</p></div>}
-                  {!result && !operation && <Button disabled={disabled} onClick={() => void run('Checking ticket creation…', async () => { const value = await api<AgentWorkspaceSnapshot>(path); setResponseOperations(value.responseOperations ?? []); })}>Check ticket creation</Button>}
-                {result && <>
-                  {result.questions?.map((question, i) => <p key={i}>{question}</p>)}
-                  {result.state !== 'complete' && <Button disabled={disabled || !!operation} onClick={() => void run('Checking ticket creation…', async () => { const value = await api<AgentWorkspaceSnapshot>(path); setResponseOperations(value.responseOperations ?? []); })}>Check ticket creation</Button>}
-                  {result.state === 'clarification' && <><p className="muted">Reply continues chat without creating tickets. Create tickets from the new completed response.</p>{composer}{pending && <div className="notice"><p>A saved Send needs reconciliation before another reply.</p><Button onClick={() => setTicketResponse(undefined)}>Review pending Send in chat</Button></div>}</>}
-                  {result.state === 'interrupted' && !result.publicationId && !result.tickets.length && <>
-                    <details className="agent-generation-options" onToggle={event => { if (event.currentTarget.open && !generationModels && !busy) discoverGenerationModels(index); }}>
-                      <summary>Change generation model</summary>
-                      <p className="muted">Only ticket generation changes. The saved response, retained context and chat model stay unchanged. Retrying makes a new model request.</p>
-                      {generationModels?.saved.model && <p className="muted">Previous selection: {generationModels.saved.model.provider}/{generationModels.saved.model.id} · {generationModels.saved.thinking}</p>}
-                      {generationModels?.requiresImages && <p>The saved context includes images. Choose an image-capable model.</p>}
-                      {operation === 'Loading generation models…' && <p role="status">Loading available models and supported thinking levels…</p>}
-                      {generationModels && <ModelPicker modelLabel="Generation model" modelAriaLabel="Generation model" thinkingAriaLabel="Generation thinking level"
-                        model={generationModel || undefined} thinking={generationThinking || undefined} disabled={unavailable}
-                        modelPlaceholder="Choose an available model" thinkingPlaceholder="Choose thinking"
-                        modelOptions={generationModels.models.map(model => ({ value: `${model.provider}/${model.id}`, label: `${model.name} · ${model.provider}${model.images ? ' · images' : ''}`, disabled: generationModels.requiresImages && !model.images }))}
-                        thinkingOptions={generationModels.thinkingLevels.map(level => ({ value: level, label: level }))}
-                        thinkingDisabled={generationModels.model !== generationModel || !generationModels.thinkingLevels.length}
-                        onModelChange={model => discoverGenerationModels(index, model)} onThinkingChange={setGenerationThinking} />}
-                      {generationModels && !generationModels.models.length && <p>No models are available. Configure provider access in local OMP, then reload models.</p>}
-                      <div className="toolbar">
-                        <Button disabled={unavailable} onClick={() => discoverGenerationModels(index, generationModel)}>Reload models</Button>
-                        <Button type="primary" disabled={unavailable || !generationModel || !generationModels || generationModels.model !== generationModel || !generationModels.thinkingLevels.includes(generationThinking) || !generationModels.models.some(model => `${model.provider}/${model.id}` === generationModel && (!generationModels.requiresImages || model.images))} onClick={() => {
-                          const model = generationModels?.models.find(model => `${model.provider}/${model.id}` === generationModel);
-                          if (model) createTickets(index, true, { model: { provider: model.provider, id: model.id }, thinking: generationThinking });
-                        }}>Retry with selected model</Button>
-                      </div>
-                    </details>
-                    <Button disabled={unavailable} onClick={() => createTickets(index, true)}>Retry same model</Button>
-                  </>}
-                  {result.state === 'complete' && <><p className="muted">Saved and held from execution, including Automatic mode. Approve each ticket revision to release its hold.</p><div className="agent-ticket-links">{result.tickets.map(ticket => <Link key={ticket.id} to={`/projects/${encodeURIComponent(repoId)}/tickets/${encodeURIComponent(ticket.id)}`}>{ticket.id}{ticket.title ? ` · ${ticket.title}` : ''}</Link>)}</div><Link to={`/projects/${encodeURIComponent(repoId)}`}>View tickets</Link></>}
-                  {(result.state === 'blocked' || result.state === 'interrupted') && result.publicationId && <div className="toolbar"><Button disabled={disabled || !!operation} onClick={() => void run('Inspecting publication…', async () => { const id = result.publicationId!; const value = await api<{ confirmation: string; state: string; safeToResume: boolean; reasons: string[] }>(`${path}/batch-operations/${encodeURIComponent(id)}/inspect`); setInspections(current => ({ ...current, [id]: value })); })}>Inspect recovery</Button>{inspection && <><span>{inspection.safeToResume ? 'Safe to resume' : 'Not safe to resume'} {inspection.reasons.join(' ')}</span>{inspection.safeToResume && <Button disabled={disabled || !!operation} onClick={() => void run('Resuming publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(result.publicationId!)}/recover`, json({ confirm: true })); const value = await api<AgentWorkspaceSnapshot>(path); setResponseOperations(value.responseOperations ?? []); })}>Resume same publication</Button>}</>}</div>}
-                </>}
-                  </div>
-                </Modal>
+                <TicketCreationModal open={ticketResponse === index} onClose={() => setTicketResponse(undefined)} repoId={repoId} source={item.text}
+                  result={result} inspection={inspection} operation={operation} error={error} busy={busy} disabled={disabled} unavailable={unavailable}
+                  composer={composer} pendingSend={!!pending} generationModels={generationModels} generationModel={generationModel} generationThinking={generationThinking}
+                  onThinkingChange={setGenerationThinking} onDiscoverModels={model => discoverGenerationModels(index, model)} onRetry={selection => createTickets(index, true, selection)}
+                  onCheck={checkTicketCreation} onInspect={id => inspectPublication(id, 'Inspecting publication…')}
+                  onResume={id => void run('Resuming publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(id)}/recover`, json({ confirm: true })); await checkTicketStatus(); })} />
               </div>}
             </article>;
           }) : <div className="agent-conversation-empty"><h2>What would you like to change?</h2><p>Discuss an idea, explore the repository or work through a plan.</p><p>Create tickets from a completed response when you are ready. Saved tickets stay held until you approve each revision.</p></div>}
@@ -675,7 +649,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         {batchOperations.filter(item => ['publishing', 'blocked'].includes(item.state) && !responseOperations.some(result => result.publicationId === item.publicationId)).map(item => {
           const inspection = inspections[item.publicationId];
           return <section key={item.publicationId}><p>{item.tickets.map(ticket => ticket.id).join(', ')} · {item.state}{item.error ? ` · ${item.error}` : ''}</p>
-            <Button disabled={busy || disabled} onClick={() => void run('Inspecting saved publication…', async () => { const value = await api<{ confirmation: string; state: string; safeToResume: boolean; reasons: string[] }>(`${path}/batch-operations/${encodeURIComponent(item.publicationId)}/inspect`); setInspections(current => ({ ...current, [item.publicationId]: value })); })}>Inspect recovery</Button>
+            <Button disabled={busy || disabled} onClick={() => inspectPublication(item.publicationId, 'Inspecting saved publication…')}>Inspect recovery</Button>
             {inspection && <><p>{inspection.reasons.join(' ') || (inspection.safeToResume ? 'Safe to resume the saved publication.' : 'Manual reconciliation required.')}</p>{inspection.safeToResume && <Button disabled={busy || disabled} onClick={() => void run('Resuming saved publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(item.publicationId)}/recover`, json({ confirm: true })); const value = await api<AgentWorkspaceSnapshot>(path); setBatchOperations(value.batchOperations ?? []); })}>Resume same publication</Button>}</>}
           </section>;
         })}

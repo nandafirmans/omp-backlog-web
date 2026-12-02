@@ -1,0 +1,214 @@
+import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import type { ComponentProps } from 'react';
+import type { AgentWorkspace, AgentWorkspaceSnapshot, ResponseOperation } from '../../../shared/agent-workspace-contracts';
+import type { DraftMessage } from '../../../shared/drafting-contracts';
+import type { PendingAgentTurn } from './pendingAgentTurn';
+
+// Registered per file, not preloaded: server tests must keep Bun's own fetch/Request globals.
+GlobalRegistrator.register({ url: 'http://localhost/projects/repo/tickets/new/agent' });
+
+// IndexedDB is not available in happy-dom; keep pending Sends in memory instead.
+const storedTurns = new Map<string, PendingAgentTurn>();
+const real = await import('./pendingAgentTurn');
+mock.module('./pendingAgentTurn', () => ({
+  ...real,
+  readPendingTurn: async (workspaceId: string) => storedTurns.get(workspaceId),
+  storePendingTurn: async (turn: PendingAgentTurn) => {
+    if (storedTurns.has(turn.workspaceId)) throw new Error('Another tab has a pending Send.');
+    storedTurns.set(turn.workspaceId, turn);
+  },
+  clearPendingTurn: async (turn: PendingAgentTurn) => {
+    if (storedTurns.get(turn.workspaceId)?.key === turn.key) storedTurns.delete(turn.workspaceId);
+  },
+}));
+
+const { cleanup, configure, fireEvent, render, waitFor, within } = await import('@testing-library/react');
+// antd renders slowly under happy-dom; failure output stays short instead of dumping the DOM.
+configure({ asyncUtilTimeout: 4000, getElementError: message => new Error(message ?? 'Element query failed') });
+const { MemoryRouter } = await import('react-router');
+const { default: AgentTicketDraft } = await import('./AgentTicketDraft');
+
+afterEach(() => { cleanup(); storedTurns.clear(); localStorage.clear(); });
+afterAll(async () => {
+  // Let React's scheduler drain before the DOM globals disappear.
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await GlobalRegistrator.unregister();
+});
+beforeAll(() => {
+  // antd's responsive observers need matchMedia listeners; happy-dom's are enough, ResizeObserver is not always present.
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+});
+
+const root = '/api/repos/repo/agent-workspaces';
+
+function workspace(overrides: Partial<AgentWorkspace> = {}): AgentWorkspace {
+  return {
+    id: 'w1', repoId: 'repo', title: 'Checkout plan', createdAt: 1, updatedAt: 1, archived: false, version: 1, prompt: '',
+    ticketMarkdown: '', currentPlanRevisionId: null, planRevisions: [], messages: [], model: null, thinking: '',
+    proposalSets: [], researchReferences: [], extraction: null, ...overrides,
+  };
+}
+
+interface Call { path: string; method: string }
+
+/** Fake host: routes by method + path; records every call so tests can assert nothing unexpected was sent. */
+function fakeApi(routes: Record<string, (init?: RequestInit) => unknown>) {
+  const calls: Call[] = [];
+  const api = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+    const method = init?.method ?? 'GET';
+    calls.push({ path, method });
+    const handler = routes[`${method} ${path}`];
+    if (!handler) throw new Error(`Unexpected ${method} ${path}`);
+    return await handler(init) as T;
+  };
+  return { api, calls };
+}
+
+function snapshot(value: Partial<AgentWorkspaceSnapshot> & { messages?: DraftMessage[]; responseOperations?: ResponseOperation[] } = {}): AgentWorkspaceSnapshot {
+  const { messages = [], ...rest } = value;
+  return { workspace: workspace({ messages }), draft: null, ...rest };
+}
+
+function renderDraft(api: ComponentProps<typeof AgentTicketDraft>['api'], props: Partial<ComponentProps<typeof AgentTicketDraft>> = {}) {
+  return render(<MemoryRouter>
+    <AgentTicketDraft repoId="repo" api={api} files={[]} onUpload={async () => []} onClearFiles={() => undefined}
+      onBeforeWorkspaceChange={async () => true} onDirtyChange={() => undefined} onBusyChange={() => undefined} {...props} />
+  </MemoryRouter>);
+}
+
+describe('AgentTicketDraft', () => {
+  test('opens the remembered chat and lists saved conversations', async () => {
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: [{ role: 'user', text: 'Plan checkout' }, { role: 'assistant', text: 'Here is a plan.' }] }),
+    });
+    const view = renderDraft(api);
+    await waitFor(() => expect(view.getByText('Here is a plan.')).toBeTruthy());
+    expect(within(view.getByRole('navigation', { name: 'Saved conversations' })).getByText('Checkout plan')).toBeTruthy();
+  });
+});
+
+function storedTurn(text = 'Plan checkout') {
+  const body = new FormData();
+  body.set('prompt', text); body.set('intent', 'discussion');
+  const turn = real.pendingAgentTurn('w1', body);
+  storedTurns.set('w1', turn);
+  return turn;
+}
+
+const conversation: DraftMessage[] = [{ role: 'user', text: 'Plan checkout' }, { role: 'assistant', text: 'Here is a plan.' }];
+
+describe('pending Send recovery', () => {
+  test('clears a saved Send the host already accepted without resending it', async () => {
+    const turn = storedTurn();
+    const { api, calls } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation }),
+      [`GET ${root}/w1/turns/${turn.key}`]: () => ({ accepted: true }),
+    });
+    const view = renderDraft(api);
+    await waitFor(() => expect(view.getByRole('complementary', { name: 'Pending Send recovery' })).toBeTruthy());
+    await waitFor(() => expect(view.queryByRole('complementary', { name: 'Pending Send recovery' }) === null).toBe(true));
+    expect(storedTurns.size).toBe(0);
+    expect(calls.some(call => call.path.endsWith('/session/turn'))).toBe(false);
+  });
+
+  test('retries an unconfirmed Send with its original idempotency key', async () => {
+    const turn = storedTurn();
+    const sent: (string | null)[] = [];
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation }),
+      [`GET ${root}/w1/turns/${turn.key}`]: () => ({ accepted: sent.length > 0 }),
+      [`POST ${root}/w1/connect`]: () => snapshot({ messages: conversation, draft: { id: 'd', status: 'idle', models: [], model: null, thinking: '', thinkingLevels: [], messages: conversation, error: '' } }),
+      [`POST ${root}/w1/session/turn`]: init => {
+        sent.push(new Headers(init?.headers).get('Idempotency-Key'));
+        return { id: 'd', status: 'idle', models: [], model: null, thinking: '', thinkingLevels: [], messages: conversation, error: '', acceptedTurnKey: turn.key };
+      },
+    });
+    const view = renderDraft(api);
+    const retry = await view.findByRole('button', { name: 'Retry exact saved request' });
+    await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(retry);
+    await waitFor(() => expect(storedTurns.size).toBe(0));
+    expect(sent).toEqual([turn.key]);
+  });
+
+  test('discards an unaccepted Send only after the host records the rejection', async () => {
+    const turn = storedTurn();
+    let resolved = false;
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation }),
+      [`GET ${root}/w1/turns/${turn.key}`]: () => ({ accepted: false }),
+      [`POST ${root}/w1/turns/${turn.key}/abandon`]: () => ({ accepted: false, resolved }),
+    });
+    const view = renderDraft(api);
+    const discard = await view.findByRole('button', { name: 'Discard unaccepted request' });
+    await waitFor(() => expect((discard as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(discard);
+    await view.findByText('Host could not resolve this request. It remains pending.');
+    expect(storedTurns.get('w1')?.key).toBe(turn.key);
+
+    resolved = true;
+    fireEvent.click(view.getByRole('button', { name: 'Discard unaccepted request' }));
+    await waitFor(() => expect(view.queryByRole('complementary', { name: 'Pending Send recovery' }) === null).toBe(true));
+    expect(storedTurns.size).toBe(0);
+  });
+});
+
+describe('ticket creation window', () => {
+  const inspect = `GET ${root}/w1/batch-operations/pub-1/inspect`;
+
+  test('links saved tickets that stay held from execution', async () => {
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation, responseOperations: [{ responseIndex: 1, state: 'complete', tickets: [{ key: 'k', id: 'T-1', title: 'Add checkout' }] }] }),
+    });
+    const view = renderDraft(api);
+    fireEvent.click(await view.findByRole('button', { name: 'Tickets · Saved' }));
+    await view.findByText('Tickets saved');
+    expect(view.getByText(/Saved and held from execution/)).toBeTruthy();
+    expect(view.getByRole('link', { name: 'T-1 · Add checkout' }).getAttribute('href')).toBe('/projects/repo/tickets/T-1');
+  });
+
+  test('resumes an interrupted publication only after inspection says it is safe', async () => {
+    let safe = false;
+    const recovered: unknown[] = [];
+    const operation: ResponseOperation = { responseIndex: 1, state: 'interrupted', publicationId: 'pub-1', error: 'Host restarted', tickets: [] };
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation, responseOperations: [operation] }),
+      [inspect]: () => ({ confirmation: 'c', state: 'publishing', safeToResume: safe, reasons: safe ? [] : ['Tickets changed since generation.'] }),
+      [`POST ${root}/w1/batch-operations/pub-1/recover`]: init => { recovered.push(JSON.parse(String(init?.body))); return {}; },
+    });
+    const view = renderDraft(api);
+    fireEvent.click(await view.findByRole('button', { name: 'Tickets · Needs attention' }));
+    await view.findByText('Generation interrupted');
+    expect(view.getByText('Host restarted')).toBeTruthy();
+
+    fireEvent.click(view.getByRole('button', { name: 'Inspect recovery' }));
+    await view.findByText(/Not safe to resume/);
+    expect(view.queryByRole('button', { name: 'Resume same publication' }) === null).toBe(true);
+
+    safe = true;
+    fireEvent.click(view.getByRole('button', { name: 'Inspect recovery' }));
+    fireEvent.click(await view.findByRole('button', { name: 'Resume same publication' }));
+    await waitFor(() => expect(recovered).toEqual([{ confirm: true }]));
+  });
+
+  test('offers retries for an interrupted generation that saved nothing', async () => {
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation, responseOperations: [{ responseIndex: 1, state: 'interrupted', tickets: [] }] }),
+    });
+    const view = renderDraft(api);
+    fireEvent.click(await view.findByRole('button', { name: 'Tickets · Needs attention' }));
+    await view.findByText('Generation interrupted');
+    expect(view.getByRole('button', { name: 'Retry same model' })).toBeTruthy();
+    expect(view.getByText('Change generation model')).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Inspect recovery' }) === null).toBe(true);
+  });
+});
