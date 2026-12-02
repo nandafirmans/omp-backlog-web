@@ -1,25 +1,15 @@
-import { access, readdir, realpath, stat } from 'node:fs/promises';
-import { constants } from 'node:fs';
-import { basename, dirname, extname, join, resolve } from 'node:path';
-import { timingSafeEqual, randomUUID } from 'node:crypto';
-import type { Repo, Runtime, Settings, Store } from './contracts';
-import { THINKING_LEVELS, isClaimed } from './contracts';
-import { database, digest, runSummaries, subscribe, token, within } from './store';
-import { batchInactive, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, deleteTickets, reconcileTickets, ticketDirectory, uploadAttachment, validAttachmentName, writeTicket } from './tickets';
+import { timingSafeEqual } from 'node:crypto';
+import type { Runtime, Store } from './contracts';
+import { database, digest, runSummaries, subscribe, token } from './store';
+import { batchInactive } from './tickets';
 import { HttpError, json, string } from './http';
-import { applyTicketAction } from './ticket-actions';
-import { completions } from './completions';
 import { requestOrigin, parseRemoteOrigin } from './access';
-import { proofDownload } from './evidence';
-import { inspectWorkspaceHandoff } from './runtime';
-import { discoverExecutionModels } from './drafting';
-import { handleAgentWorkspaceRequest } from './agent-workspaces';
-import { ticketPublications } from './batch-publication';
-import { commitWorkspace, discardWorkspace, draftCommitMessage, reviewWorkspace, workspaceOperation } from './workspace-commit';
-import { saveRecoveryNote } from './recovery';
-import { parseExecutionOverrides } from './execution';
-import { checkSuggestions, saveCompletionPolicy, trialCheck } from './autonomy-policy';
-import { assertWorkspaceIdentity, claimedWorkspaceConflict } from './workspace-identity';
+import type { RouteContext } from './routes/context';
+import { body } from './routes/context';
+import { settingsRoutes } from './routes/settings';
+import { repoRoutes } from './routes/repos';
+import { runRoutes } from './routes/runs';
+import { ticketRoutes } from './routes/tickets';
 
 interface Session { id: string; csrf: string; authenticated: number; expires: number }
 interface Owner { username: string; hash: string }
@@ -27,34 +17,9 @@ const SESSION_AGE = 12 * 60 * 60 * 1000;
 // Anonymous sessions only carry a pre-login CSRF token; cap them so unauthenticated polling cannot grow the database.
 const MAX_ANONYMOUS_SESSIONS = 1000;
 function equal(a: string, b: string): boolean { const left = Buffer.from(a); const right = Buffer.from(b); return left.length === right.length && timingSafeEqual(left, right); }
-async function body(request: Request): Promise<Record<string, unknown>> {
-  if (!request.headers.get('content-type')?.startsWith('application/json')) throw new HttpError(415, 'Use application/json');
-  const raw = await limitedBody(request, MAX_MARKDOWN + 8192);
-  let value: unknown;
-  try { value = JSON.parse(new TextDecoder().decode(raw)); } catch { throw new HttpError(400, 'Malformed JSON'); }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'Expected a JSON object');
-  return value as Record<string, unknown>;
-}
-async function limitedBody(request: Request, maximum: number): Promise<Uint8Array<ArrayBuffer>> {
-  const declared = Number(request.headers.get('content-length') || 0);
-  if (!Number.isFinite(declared) || declared > maximum) throw new HttpError(413, 'Request is too large');
-  const reader = request.body?.getReader();
-  if (!reader) return new Uint8Array();
-  const chunks: Uint8Array[] = []; let size = 0;
-  while (true) { const { value, done } = await reader.read(); if (done) break; size += value.length; if (size > maximum) { await reader.cancel(); throw new HttpError(413, 'Request is too large'); } chunks.push(value); }
-  const output = new Uint8Array(size); let offset = 0;
-  for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.length; }
-  return output;
-}
-export async function permittedPath(store: Store, requested: string): Promise<string> {
-  const path = await realpath(resolve(requested)).catch(() => { throw new HttpError(400, 'Directory does not exist or cannot be accessed'); });
-  const roots = await Promise.all(store.settings().roots.map(root => realpath(root).catch(() => null)));
-  if (!roots.some(root => root && within(root, path))) throw new HttpError(403, 'Choose a directory inside a permitted root');
-  if (within(path, store.dataDir) || within(store.dataDir, path)) throw new HttpError(400, 'Application data must remain outside registered repositories');
-  if (!(await stat(path)).isDirectory()) throw new HttpError(400, 'Choose a directory');
-  await access(path, constants.R_OK | constants.W_OK | constants.X_OK);
-  return path;
-}
+
+export { permittedPath } from './routes/context';
+
 export function createApi(store: Store, runtime: Runtime, remoteOrigin?: string): (request: Request) => Promise<Response> {
   const db = database(store);
   const allowedRemoteOrigin = parseRemoteOrigin(remoteOrigin);
@@ -125,194 +90,12 @@ export function createApi(store: Store, runtime: Runtime, remoteOrigin?: string)
         });
         return new Response(stream, { headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' } });
       }
-      if (url.pathname === '/api/folders' && request.method === 'GET') {
-        const requested = url.searchParams.get('path');
-        if (!requested) return json({ path: '', parent: null, directories: store.settings().roots });
-        const path = await permittedPath(store, requested);
-        const entries = await readdir(path, { withFileTypes: true });
-        const directories: string[] = [];
-        for (const entry of entries) { if (!entry.isDirectory() && !entry.isSymbolicLink()) continue; try { const child = await permittedPath(store, join(path, entry.name)); directories.push(child); } catch { /* Outside roots or private data. */ } }
-        let parent: string | null = null;
-        if (dirname(path) !== path) { try { parent = await permittedPath(store, dirname(path)); } catch { /* At permitted root. */ } }
-        return json({ path, parent, directories: [...new Set(directories)].sort() });
-      }
-      if (url.pathname === '/api/repos' && request.method === 'POST') {
-        const input = await body(request);
-        let path = await permittedPath(store, string(input.path, 'path'));
-        const gitResult = Bun.spawn(['git', '-C', path, 'rev-parse', '--show-toplevel'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 10_000 });
-        const output = (await new Response(gitResult.stdout).text()).trim();
-        const git = await gitResult.exited === 0;
-        // A killed probe is unknown, not "not a Git repository"; never register it with the wrong mode.
-        if (gitResult.signalCode) throw new HttpError(504, 'Git inspection timed out; check the directory and try again');
-        if (git) path = await permittedPath(store, output);
-        if (store.list('repos').some(repo => repo.path === path)) throw new HttpError(409, 'This canonical repository is already registered');
-        const repo: Repo = { id: randomUUID(), name: basename(path), path, git, mode: 'paused', lastStarted: 0 };
-        store.save('repos', repo); await reconcileTickets(store, true); runtime.wake(); return json(repo, 201);
-      }
-      if (url.pathname === '/api/settings/models' && request.method === 'POST') {
-        const input = await body(request);
-        if (Object.keys(input).some(key => !['executable', 'model'].includes(key))) throw new HttpError(400, 'Unknown model discovery field');
-        const executable = string(input.executable, 'executable', 4096).trim();
-        const model = string(input.model, 'model', 512);
-        if (!executable || executable.includes('\0')) throw new HttpError(400, 'Set an OMP executable path or command');
-        if (model && (!/^[^/]+\/.+$/u.test(model) || /\p{Cc}/u.test(model))) throw new HttpError(400, 'Choose an exact provider/model');
-        return json(await discoverExecutionModels(executable, model));
-      }
-      if (url.pathname === '/api/settings' && request.method === 'PATCH') {
-        const input = await body(request); const settings = store.settings();
-        if (Object.keys(input).some(key => !['executable', 'engineeringMode', 'model', 'thinking', 'roots', 'timeLimitMinutes', 'tokenBudget', 'maxConcurrentTickets', 'paused'].includes(key))) throw new HttpError(400, 'Unknown setting');
-        if (input.engineeringMode !== undefined) {
-          if (input.engineeringMode !== 'standard' && input.engineeringMode !== 'pstack') throw new HttpError(400, 'Invalid engineering mode');
-          settings.engineeringMode = input.engineeringMode;
-        }
-        if (input.executable !== undefined) { settings.executable = string(input.executable, 'executable', 4096).trim(); if (!settings.executable || settings.executable.includes('\0')) throw new HttpError(400, 'Set an OMP executable path or command'); }
-        if (input.model !== undefined) {
-          settings.model = string(input.model, 'model', 512);
-          if (settings.model && (!/^[^/]+\/.+$/u.test(settings.model) || /\p{Cc}/u.test(settings.model))) throw new HttpError(400, 'Choose an exact provider/model');
-        }
-        if (input.thinking !== undefined) {
-          const thinking = string(input.thinking, 'thinking', 32);
-          if (thinking && !THINKING_LEVELS.some(level => level === thinking)) throw new HttpError(400, 'Invalid thinking level');
-          settings.thinking = thinking;
-        }
-        for (const key of ['timeLimitMinutes', 'tokenBudget'] as const) { if (input[key] !== undefined) { const value = input[key]; if (key === 'tokenBudget' && value === null) { settings.tokenBudget = null; continue; } const max = key === 'timeLimitMinutes' ? 1440 : 10000000; if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max) throw new HttpError(400, `Invalid ${key}`); settings[key] = value; } }
-        if (input.maxConcurrentTickets !== undefined) { const value = input.maxConcurrentTickets; if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 4) throw new HttpError(400, 'Invalid maxConcurrentTickets'); settings.maxConcurrentTickets = value; }
-        if (input.paused !== undefined) { if (typeof input.paused !== 'boolean') throw new HttpError(400, 'paused must be boolean'); settings.paused = input.paused; }
-        if (input.roots !== undefined) {
-          if (!Array.isArray(input.roots) || !input.roots.length || input.roots.length > 20) throw new HttpError(400, 'Provide 1–20 permitted roots');
-          const roots: string[] = [];
-          for (const value of input.roots) { const root = await realpath(string(value, 'root', 4096)); if (!(await stat(root)).isDirectory() || within(root, store.dataDir) || within(store.dataDir, root)) throw new HttpError(400, 'Roots must be directories and cannot contain private application data'); roots.push(root); }
-          settings.roots = [...new Set(roots)];
-        }
-        store.setSettings(settings satisfies Settings); runtime.wake(); return json(settings);
-      }
       let segments: string[];
       try { segments = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { throw new HttpError(400, 'Invalid route encoding'); }
       if (segments.some(part => part.includes('/') || part.includes('\\') || part === '..' || part.includes('\0'))) throw new HttpError(400, 'Unsafe route path');
-      if (segments[1] === 'repos' && segments[2]) {
-        const repo = store.get('repos', segments[2]); if (!repo) throw new HttpError(404, 'Repository not found');
-        if (segments[3] === 'agent-workspaces') {
-          await permittedPath(store, repo.path);
-          return await handleAgentWorkspaceRequest(store, repo, request, segments);
-        }
-        if (['drafts', 'assisted-prepare', 'assisted-create'].includes(segments[3])) throw new HttpError(410, 'The legacy drafting and publication workflow was removed. Open Create with agent and use Create tickets beneath a completed response.');
-        if (segments[3] === 'completions' && segments.length === 4 && request.method === 'GET') {
-          const path = await permittedPath(store, repo.path);
-          return json(await completions(path, repo.git, store.dataDir, url.searchParams.get('kind'), url.searchParams.get('q') || ''));
-        }
-        if (segments.length === 3 && request.method === 'PATCH') { const input = await body(request); if (!['paused', 'approved', 'automatic'].includes(String(input.mode))) throw new HttpError(400, 'Invalid execution mode'); const mode = input.mode as Repo['mode']; const updated = { ...(store.get('repos', repo.id) ?? repo), mode }; store.save('repos', updated); runtime.wake(); return json(updated); }
-        if (segments.length === 4 && segments[3] === 'check-trial' && request.method === 'POST') { const input = await body(request); await permittedPath(store, repo.path); return json(await trialCheck(store, repo, input)); }
-        if (segments.length === 4 && segments[3] === 'check-suggestions' && request.method === 'GET') return json(await checkSuggestions(await permittedPath(store, repo.path)));
-        if (segments.length === 4 && segments[3] === 'completion' && request.method === 'PATCH') {
-          const input = await body(request);
-          await permittedPath(store, repo.path);
-          const updated = await saveCompletionPolicy(store, repo, input);
-          runtime.wake();
-          return json(updated);
-        }
-        if (segments.length === 4 && segments[3] === 'workspace-commit-message' && request.method === 'POST') {
-          const input = await body(request);
-          await permittedPath(store, repo.path);
-          // No workspace lock: generation only reads the saved review and may take a while.
-          return json(await draftCommitMessage(store, repo, input));
-        }
-        if (segments.length === 4 && ['workspace-review', 'workspace-commit', 'workspace-discard'].includes(segments[3]) && request.method === 'POST') {
-          const input = await body(request);
-          await permittedPath(store, repo.path);
-          return await workspaceOperation(store, repo.id, async () => json(segments[3] === 'workspace-review'
-            ? await reviewWorkspace(store, repo, input.handoffId)
-            : segments[3] === 'workspace-discard' ? await discardWorkspace(store, repo, input)
-            : await commitWorkspace(store, repo, input)));
-        }
-        if (segments.length === 4 && segments[3] === 'reconcile-workspace' && request.method === 'POST') {
-          return await workspaceOperation(store, repo.id, async identity => {
-          const input = await body(request);
-          if (!repo.handoff || input.handoffId !== repo.handoff.id) throw new HttpError(409, 'Workspace handoff changed; review the current gate');
-          const claimed = () => claimedWorkspaceConflict(store, repo, identity);
-          if (claimed()) throw new HttpError(409, 'Stop or finish owned work before reconciling the workspace');
-          await permittedPath(store, repo.path);
-          await assertWorkspaceIdentity(repo, identity);
-          const handoff = await inspectWorkspaceHandoff(repo, repo.handoff.runId);
-          await assertWorkspaceIdentity(repo, identity);
-          const current = store.get('repos', repo.id);
-          if (!current?.handoff || current.handoff.id !== input.handoffId || claimed()) throw new HttpError(409, 'Workspace state changed during inspection; review again');
-          if (handoff) {
-            store.save('repos', { ...current, handoff: { ...handoff, id: current.handoff.id, continueTicketId: current.handoff.continueTicketId } });
-            throw new HttpError(409, 'Workspace still needs operator reconciliation. No files changed by this check.');
-          }
-          const updated: Repo = { ...current, handoff: undefined };
-          store.save('repos', updated); runtime.wake(); return json(updated);
-          });
-        }
-        if (segments[3] === 'tickets' && segments.length === 4 && request.method === 'GET') return json(store.list('tickets').filter(ticket => ticket.repoId === repo.id && !inactive(repo.id, ticket.id)));
-        if (segments[3] === 'tickets' && segments.length === 4 && request.method === 'POST') { const input = await body(request); const ticket = await writeTicket(store, repo, string(input.markdown, 'markdown', MAX_MARKDOWN)); runtime.wake(); return json(ticket, 201); }
-        if (segments[3] === 'tickets' && segments[4]) {
-          const id = segments[4];
-          if (inactive(repo.id, id)) throw new HttpError(404, 'Ticket not found');
-          if (segments.length === 5 && request.method === 'GET') {
-            // Removed tickets are returned so callers can tell "removed" from "never existed".
-            const ticket = store.get('tickets', `${repo.id}/${id}`);
-            if (!ticket) throw new HttpError(404, 'Ticket not found');
-            return json(ticket);
-          }
-          if (segments.length === 6 && segments[5] === 'publications' && request.method === 'GET') {
-            const ticket = store.get('tickets', `${repo.id}/${id}`);
-            if (!ticket || ticket.removed) throw new HttpError(404, 'Ticket not found');
-            return json(ticketPublications(store, repo, id));
-          }
-          if (segments.length === 5 && request.method === 'DELETE') { const input = await body(request); const ids = Array.isArray(input.ids) && input.ids.every(item => typeof item === 'string') ? input.ids as string[] : null; if (!ids) throw new HttpError(400, 'ids must list the confirmed tickets'); const deleted = await deleteTickets(store, repo, id, ids); runtime.wake(); return json({ deleted }); }
-          if (segments.length === 5 && request.method === 'PUT') { const input = await body(request); const ticket = await writeTicket(store, repo, string(input.markdown, 'markdown', MAX_MARKDOWN), string(input.revision, 'revision', 64), id); runtime.wake(); return json(ticket); }
-          if (segments[5] === 'attachments' && segments.length === 6 && request.method === 'POST') {
-            if (!request.headers.get('content-type')?.startsWith('multipart/form-data')) throw new HttpError(415, 'Use multipart form data');
-            const bytes = await limitedBody(request, MAX_ATTACHMENT + 65536);
-            const form = await new Response(bytes, { headers: { 'Content-Type': request.headers.get('content-type')! } }).formData();
-            const file = form.get('file');
-            if (!(file instanceof File)) throw new HttpError(400, 'Select a file');
-            const ticket = await uploadAttachment(store, repo, id, file.name, new Uint8Array(await file.arrayBuffer()), string(form.get('revision'), 'revision', 64)); runtime.wake(); return json(ticket, 201);
-          }
-          if (segments[5] === 'attachments' && segments[6] && segments.length === 7 && request.method === 'GET') {
-            const name = segments[6]; if (!validAttachmentName(name)) throw new HttpError(400, 'Invalid attachment');
-            const path = join(await ticketDirectory(repo, id), 'attachments', name);
-            const bytes = await readSafe(repo.path, path, MAX_ATTACHMENT);
-            const images: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
-            const imageType = images[extname(name).toLowerCase()];
-            return new Response(Buffer.from(bytes), { headers: { 'Content-Type': imageType || 'application/octet-stream', 'Content-Disposition': `${imageType ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'no-store' } });
-          }
-        }
-      }
-      if (segments[1] === 'tickets' && segments.length === 5 && segments[4] === 'execution' && request.method === 'PATCH') {
-        const input = await body(request); await reconcileTickets(store, true);
-        const ticket = store.get('tickets', `${segments[2]}/${segments[3]}`);
-        if (!ticket || ticket.removed || inactive(ticket.repoId, ticket.id)) throw new HttpError(404, 'Ticket not found');
-        if (input.revision !== ticket.revision || input.version !== (ticket.executionVersion ?? null)) throw new HttpError(409, 'Ticket or execution settings changed; reload and review');
-        if (isClaimed(ticket.status) || runSummaries(store).some(run => run.repoId === ticket.repoId && run.ticketId === ticket.id && isClaimed(run.status))) throw new HttpError(409, 'Finish owned work before changing settings for the next attempt');
-        const execution = parseExecutionOverrides(input.execution);
-        const updated = { ...ticket, execution, executionVersion: randomUUID() };
-        store.save('tickets', updated); return json(updated);
-      }
-      if (segments[1] === 'tickets' && segments.length === 5 && segments[4] === 'action' && request.method === 'POST') {
-        const input = await body(request); await reconcileTickets(store, true);
-        const ticket = store.get('tickets', `${segments[2]}/${segments[3]}`);
-        if (!ticket || ticket.removed || inactive(ticket.repoId, ticket.id)) throw new HttpError(404, 'Ticket not found');
-        if (input.revision !== ticket.revision) throw new HttpError(409, 'Requirements changed; review the current revision first');
-        const updated = applyTicketAction(store, ticket, input); runtime.wake(); return json(updated);
-      }
-      if (segments[1] === 'runs' && segments[2]) {
-        const run = store.get('runs', segments[2]); if (!run) throw new HttpError(404, 'Run not found');
-        if (segments.length === 3 && request.method === 'GET') return json(run);
-        if (segments.length === 5 && segments[3] === 'proof' && request.method === 'GET') return await proofDownload(store, run, segments[4]!);
-        if (segments.length === 4 && request.method === 'POST') {
-          const input = await body(request);
-          if (segments[3] === 'recovery') {
-            await reconcileTickets(store, true);
-            const ticket = store.get('tickets', `${run.repoId}/${run.ticketId}`);
-            if (!ticket || ticket.removed || inactive(ticket.repoId, ticket.id)) throw new HttpError(404, 'Ticket not found');
-            return json(saveRecoveryNote(store, ticket, run.id, input));
-          }
-          if (segments[3] === 'control') { if (input.action !== 'pause' && input.action !== 'resume' && input.action !== 'cancel' && input.action !== 'compact') throw new HttpError(400, 'Invalid run control'); await runtime.control(run.id, input.action); return json(store.get('runs', run.id)); }
-          if (segments[3] === 'answer') { await runtime.answer(run.id, input); return json({ ok: true }); }
-        }
-      }
+      const ctx: RouteContext = { store, runtime, request, url, segments, inactive };
+      const response = await settingsRoutes(ctx) ?? await repoRoutes(ctx) ?? await ticketRoutes(ctx) ?? await runRoutes(ctx);
+      if (response) return response;
       throw new HttpError(404, 'API route not found');
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
