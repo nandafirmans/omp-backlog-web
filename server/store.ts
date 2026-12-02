@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Entities, RunSummary, Settings, Store } from '../shared/contracts';
-import { HttpError } from './http';
+import { HttpError } from './http/http';
 
 const databases = new WeakMap<Store, Database>();
 const events = new WeakMap<Store, EventTarget>();

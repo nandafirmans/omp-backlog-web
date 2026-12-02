@@ -3,8 +3,8 @@ import { constants } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Runtime, Store } from '../../shared/contracts';
 import { within } from '../store';
-import { MAX_MARKDOWN } from '../tickets';
-import { HttpError } from '../http';
+import { MAX_MARKDOWN } from '../tickets/tickets';
+import { HttpError } from '../http/http';
 
 /** One authenticated API request, as the route handlers see it. */
 export interface RouteContext {

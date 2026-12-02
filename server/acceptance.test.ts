@@ -3,9 +3,9 @@ import { chmod, mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStore, closeStore, database } from './store';
-import { createApi } from './api';
-import { reconcileTickets, safePath, snapshotTicket, uploadAttachment, writeTicket } from './tickets';
-import { eligible } from './runtime';
+import { createApi } from './http/api';
+import { reconcileTickets, safePath, snapshotTicket, uploadAttachment, writeTicket } from './tickets/tickets';
+import { eligible } from './runtime/index';
 import type { Repo, Runtime } from '../shared/contracts';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-backlog-acceptance-'));

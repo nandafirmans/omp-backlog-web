@@ -1,13 +1,13 @@
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
-import { createApi } from './api';
-import { createRuntime } from './runtime';
+import { createApi } from './http/api';
+import { createRuntime } from './runtime/index';
 import { closeStore, createStore, within } from './store';
-import { requestOrigin, parseRemoteOrigin } from './access';
-import { closeDrafts } from './drafting';
-import { settleResponseOperations } from './response-operations';
-import { migrateInlineAttachments } from './batch-publication';
+import { requestOrigin, parseRemoteOrigin } from './http/access';
+import { closeDrafts } from './drafting/drafting';
+import { settleResponseOperations } from './drafting/response-operations';
+import { migrateInlineAttachments } from './tickets/batch-publication';
 
 const appRoot = resolve(import.meta.dir, '..');
 const remoteOrigin = parseRemoteOrigin(process.env.OMP_BACKLOG_ORIGIN);

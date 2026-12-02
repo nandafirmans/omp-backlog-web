@@ -1,11 +1,11 @@
 import type { Repo } from '../../shared/contracts';
-import { HttpError, json } from '../http';
-import { completions } from '../completions';
-import { inspectWorkspaceHandoff } from '../runtime';
-import { handleAgentWorkspaceRequest } from '../agent-workspaces';
-import { commitWorkspace, discardWorkspace, draftCommitMessage, reviewWorkspace, workspaceOperation } from '../workspace-commit';
-import { checkSuggestions, saveCompletionPolicy, trialCheck } from '../autonomy-policy';
-import { assertWorkspaceIdentity, claimedWorkspaceConflict } from '../workspace-identity';
+import { HttpError, json } from '../http/http';
+import { completions } from '../tickets/completions';
+import { inspectWorkspaceHandoff } from '../runtime/index';
+import { handleAgentWorkspaceRequest } from '../drafting/agent-workspaces';
+import { commitWorkspace, discardWorkspace, draftCommitMessage, reviewWorkspace, workspaceOperation } from '../workspace/workspace-commit';
+import { checkSuggestions, saveCompletionPolicy, trialCheck } from '../autonomy/autonomy-policy';
+import { assertWorkspaceIdentity, claimedWorkspaceConflict } from '../workspace/workspace-identity';
 import type { RouteContext } from './context';
 import { body, permittedPath } from './context';
 import { repoTicketRoutes } from './tickets';

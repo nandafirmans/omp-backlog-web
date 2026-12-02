@@ -4,9 +4,9 @@ import { randomUUID } from 'node:crypto';
 import type { Repo, Settings } from '../../shared/contracts';
 import { THINKING_LEVELS } from '../../shared/contracts';
 import { within } from '../store';
-import { reconcileTickets } from '../tickets';
-import { HttpError, json, string } from '../http';
-import { discoverExecutionModels } from '../drafting';
+import { reconcileTickets } from '../tickets/tickets';
+import { HttpError, json, string } from '../http/http';
+import { discoverExecutionModels } from '../drafting/drafting';
 import type { RouteContext } from './context';
 import { body, permittedPath } from './context';
 

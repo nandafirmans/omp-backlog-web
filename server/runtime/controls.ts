@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Repo, Ticket } from '../../shared/contracts';
-import { settleConversation } from '../transcript';
-import { assertWorkspaceIdentity, claimedWorkspaceConflict } from '../workspace-identity';
-import { workspaceOperation } from '../workspace-commit';
+import { settleConversation } from './transcript';
+import { assertWorkspaceIdentity, claimedWorkspaceConflict } from '../workspace/workspace-identity';
+import { workspaceOperation } from '../workspace/workspace-commit';
 import { formAnswer } from '../../shared/form-dialog';
 import { errorMessage } from '../../shared/errors';
 import type { RuntimeState } from './state';

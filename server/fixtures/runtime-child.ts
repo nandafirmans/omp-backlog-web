@@ -2,8 +2,8 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { FrameDecoder } from '../rpc';
-import type { Frame } from '../rpc';
+import { FrameDecoder } from '../runtime/rpc';
+import type { Frame } from '../runtime/rpc';
 import type { Ticket } from '../../shared/contracts';
 
 const args = process.argv.slice(2);
