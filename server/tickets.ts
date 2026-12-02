@@ -3,9 +3,9 @@ import { chmod, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm } fro
 import { basename, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { dlopen, ptr, read } from 'bun:ffi';
-import type { Attachment, Mode, Repo, Store, Ticket } from './contracts';
+import type { Attachment, Mode, Repo, Store, Ticket } from '../shared/contracts';
 import { HttpError } from './http';
-import { isClaimed } from './contracts';
+import { isClaimed } from '../shared/contracts';
 import { database, digest, within } from './store';
 
 export const MAX_MARKDOWN = 512 * 1024;

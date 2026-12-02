@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { Lifecycle } from '../../server/contracts';
+import type { Lifecycle } from '../../shared/contracts';
 import { lifecycleLabels, lifecycleOwnsCompletion } from './lifecyclePresentation.ts';
 
 const lifecycle: Lifecycle = {

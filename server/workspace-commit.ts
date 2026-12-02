@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, open, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { Repo, Store, WorkspaceIdentity, WorkspaceReview } from './contracts';
+import type { Repo, Store, WorkspaceIdentity, WorkspaceReview } from '../shared/contracts';
 import { digest } from './store';
 import { safePath } from './tickets';
 import { HttpError } from './http';

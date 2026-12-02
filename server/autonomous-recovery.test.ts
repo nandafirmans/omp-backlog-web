@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { HostVerification, RecoveryHistory, Run } from './contracts';
+import type { HostVerification, RecoveryHistory, Run } from '../shared/contracts';
 import { classifyEngineeringFailure, engineeringBlockerCategory, recoveryAllowance, recoveryCategory, recoveryDiagnostic, recoveryFingerprint, repairReserve } from './recovery';
 
 function receipt(output: string, overrides: Partial<HostVerification> = {}): HostVerification {

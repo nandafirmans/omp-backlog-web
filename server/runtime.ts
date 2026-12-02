@@ -1,4 +1,4 @@
-import type { Runtime, Store } from './contracts';
+import type { Runtime, Store } from '../shared/contracts';
 import type { RuntimeState } from './runtime/state';
 import { createExecutions } from './runtime/execution';
 import { createLifecycle } from './runtime/lifecycle';

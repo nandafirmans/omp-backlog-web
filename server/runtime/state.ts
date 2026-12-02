@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { Repo, Run, Store, Ticket } from '../contracts';
+import type { Repo, Run, Store, Ticket } from '../../shared/contracts';
 import type { RpcProcess } from '../rpc';
 import { redactTranscript } from '../transcript';
 import type { RunConversation } from '../transcript';

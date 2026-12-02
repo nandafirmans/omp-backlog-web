@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Repo, Ticket } from '../contracts';
+import type { Repo, Ticket } from '../../shared/contracts';
 import { settleConversation } from '../transcript';
 import { assertWorkspaceIdentity, claimedWorkspaceConflict } from '../workspace-identity';
 import { workspaceOperation } from '../workspace-commit';
-import { formAnswer } from '../form-dialog';
-import { errorMessage } from '../errors';
+import { formAnswer } from '../../shared/form-dialog';
+import { errorMessage } from '../../shared/errors';
 import type { RuntimeState } from './state';
 import { privateDir, redact } from './state';
 import { inspectWorkspaceHandoff } from './git';

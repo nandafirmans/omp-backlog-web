@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
-import type { Candidate, HostVerification, Publication, Repo, Run, Store, VerificationRecipe } from './contracts';
+import type { Candidate, HostVerification, Publication, Repo, Run, Store, VerificationRecipe } from '../shared/contracts';
 import { digest, within } from './store';
 import { reconcileTickets, safePath } from './tickets';
 import { HttpError } from './http';

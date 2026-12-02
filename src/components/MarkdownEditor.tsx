@@ -13,7 +13,7 @@ import { getCM, vim } from '@replit/codemirror-vim';
 import { mentionAt } from '../lib/mentions';
 import type { UploadAttachments } from '../lib/attachments';
 import './MarkdownEditor.css';
-import { errorMessage } from '../../server/errors';
+import { errorMessage } from '../../shared/errors';
 
 interface Props {
   value: string;

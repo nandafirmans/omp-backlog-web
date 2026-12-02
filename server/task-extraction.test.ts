@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { TaskExtraction } from './agent-workspace-contracts';
+import type { TaskExtraction } from '../shared/agent-workspace-contracts';
 import { EXTRACTION_LIMITS, extractionInstruction, validateTaskExtraction, type ExtractionSource } from './task-extraction';
 
 const source: ExtractionSource = { workspaceId: 'workspace-one', planRevisionId: 'plan-one', strategy: 'auto', referenceIds: ['repo-reference'] };

@@ -1,8 +1,8 @@
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentWorkspace, AgentWorkspaceRecord, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseOperation, WorkspaceTurnReceipt } from './agent-workspace-contracts';
-import type { Repo, Store } from './contracts';
-import type { DraftContext, DraftSnapshot } from './drafting-contracts';
+import type { AgentWorkspace, AgentWorkspaceRecord, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseOperation, WorkspaceTurnReceipt } from '../shared/agent-workspace-contracts';
+import type { Repo, Store } from '../shared/contracts';
+import type { DraftContext, DraftSnapshot } from '../shared/drafting-contracts';
 import { createWorkspaceDraft, discoverExecutionModels, handleDraftRequest, readDraftBody, workspaceDraftSnapshot } from './drafting';
 import { groupMembers, identity } from './process-identity';
 import { database, digest, getBlob, putBlob, releaseBlobs } from './store';

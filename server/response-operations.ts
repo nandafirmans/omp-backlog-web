@@ -1,7 +1,7 @@
 import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentWorkspaceRecord, ProposalSet, ResponseOperation } from './agent-workspace-contracts';
-import type { Repo, Store } from './contracts';
+import type { AgentWorkspaceRecord, ProposalSet, ResponseOperation } from '../shared/agent-workspace-contracts';
+import type { Repo, Store } from '../shared/contracts';
 import { generateIsolatedDraft } from './drafting';
 import { extractionInstruction, validateTaskExtraction } from './task-extraction';
 import { previewBatch, publishBatch } from './batch-publication';

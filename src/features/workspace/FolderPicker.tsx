@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Modal, Tooltip } from 'antd';
 import { ArrowClockwiseIcon, ArrowUpIcon, CaretRightIcon, FolderOpenIcon, FolderPlusIcon, FolderSimpleIcon, HouseLineIcon, InfoIcon, XIcon } from '@phosphor-icons/react';
-import type { Repo } from '../../../server/contracts';
-import { errorMessage } from '../../../server/errors';
+import type { Repo } from '../../../shared/contracts';
+import { errorMessage } from '../../../shared/errors';
 import { jsonRequest, type Execute, type RequestApi } from '../../lib/http';
 
 const encode = encodeURIComponent;

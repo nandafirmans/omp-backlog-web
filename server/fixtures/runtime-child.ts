@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { FrameDecoder } from '../rpc';
 import type { Frame } from '../rpc';
-import type { Ticket } from '../contracts';
+import type { Ticket } from '../../shared/contracts';
 
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('omp/18.18.1'); process.exit(0); }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CheckSuggestion, CheckTrial, CompletionPolicy, Repo, Store, VerificationRecipe } from './contracts';
+import type { CheckSuggestion, CheckTrial, CompletionPolicy, Repo, Store, VerificationRecipe } from '../shared/contracts';
 import { captureBaseline, recipeIdentity } from './autonomy';
 import { readSafe } from './tickets';
 import { HttpError } from './http';

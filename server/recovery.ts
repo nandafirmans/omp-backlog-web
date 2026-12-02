@@ -1,5 +1,5 @@
-import type { BlockerDetails, HostVerification, RecoveryContext, RecoveryHistory, Run, Store, Ticket } from './contracts';
-import { runEngineeringMode } from './contracts';
+import type { BlockerDetails, HostVerification, RecoveryContext, RecoveryHistory, Run, Store, Ticket } from '../shared/contracts';
+import { runEngineeringMode } from '../shared/contracts';
 import { HttpError } from './http';
 import { redactTranscript } from './transcript';
 import { object } from './rpc';

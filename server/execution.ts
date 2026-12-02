@@ -1,5 +1,5 @@
-import type { ExecutionOverrides, Run, RunConfiguration, Settings, Ticket } from './contracts';
-import { THINKING_LEVELS } from './contracts';
+import type { ExecutionOverrides, Run, RunConfiguration, Settings, Ticket } from '../shared/contracts';
+import { THINKING_LEVELS } from '../shared/contracts';
 import { HttpError } from './http';
 import { object } from './rpc';
 

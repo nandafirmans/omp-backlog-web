@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { Repo, Run, Runtime, Store } from './contracts';
+import type { Repo, Run, Runtime, Store } from '../shared/contracts';
 import { createStore, closeStore, subscribe } from './store';
 import { assertAutonomyAuthority, createRuntime, safeIncompleteVerificationRecovery } from './runtime';
 import { recipeIdentity } from './autonomy';

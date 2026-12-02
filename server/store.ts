@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import type { Entities, RunSummary, Settings, Store } from './contracts';
+import type { Entities, RunSummary, Settings, Store } from '../shared/contracts';
 import { HttpError } from './http';
 
 const databases = new WeakMap<Store, Database>();

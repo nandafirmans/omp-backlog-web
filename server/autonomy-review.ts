@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { IndependentReview, Repo, Run, Store, Ticket } from './contracts';
+import type { IndependentReview, Repo, Run, Store, Ticket } from '../shared/contracts';
 import { checkOmpMajor, installProfile, privateArgs } from './drafting';
 import { accountedTokens, object, RpcProcess, type Frame } from './rpc';
 import { assertCandidate, recipeIdentity } from './autonomy';

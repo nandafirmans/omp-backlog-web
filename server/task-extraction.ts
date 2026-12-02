@@ -1,5 +1,5 @@
-import type { TaskExtraction } from './agent-workspace-contracts';
-import type { ExtractionStrategy } from './drafting-contracts';
+import type { TaskExtraction } from '../shared/agent-workspace-contracts';
+import type { ExtractionStrategy } from '../shared/drafting-contracts';
 
 export const EXTRACTION_LIMITS = { proposals: 12, payloadBytes: 64 * 1024, sets: 12, storedBytes: 256 * 1024, questions: 24, listItems: 32, stringBytes: 8192 } as const;
 export interface ExtractionSource { workspaceId: string; planRevisionId: string | null; strategy: ExtractionStrategy; referenceIds: string[]; existingTicketIds?: string[] }

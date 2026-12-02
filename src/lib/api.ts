@@ -1,6 +1,6 @@
 // Endpoints that several screens share. Single-screen endpoints stay with their screen.
-import type { Run, Ticket } from '../../server/contracts';
-import { hasStatus } from '../../server/errors';
+import type { Run, Ticket } from '../../shared/contracts';
+import { hasStatus } from '../../shared/errors';
 import { jsonRequest, type RequestApi } from './http';
 
 const encode = encodeURIComponent;

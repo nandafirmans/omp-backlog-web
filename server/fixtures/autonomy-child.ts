@@ -3,7 +3,7 @@ import { appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { FrameDecoder, object, type Frame } from '../rpc';
-import type { Ticket } from '../contracts';
+import type { Ticket } from '../../shared/contracts';
 const args = process.argv.slice(2);
 const argument = (name: string) => args[args.indexOf(name) + 1]!;
 const configPath = argument('--fixture-config');

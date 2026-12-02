@@ -1,6 +1,6 @@
 import { Button, Modal, Tooltip } from 'antd';
 import { ArrowsInIcon, PauseIcon, PlayIcon, XIcon } from '@phosphor-icons/react';
-import type { RunSummary } from '../../../server/contracts';
+import type { RunSummary } from '../../../shared/contracts';
 import { runsApi } from '../../lib/api';
 import type { Execute, RequestApi } from '../../lib/http';
 

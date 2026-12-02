@@ -1,6 +1,6 @@
 import { ArrowCounterClockwiseIcon, CoinsIcon, XIcon } from '@phosphor-icons/react';
 import { Button, InputNumber, Modal } from 'antd';
-import type { RunSummary, Ticket } from '../../../server/contracts';
+import type { RunSummary, Ticket } from '../../../shared/contracts';
 import type { Execute, RequestApi } from '../../lib/http';
 import { ticketsApi } from '../../lib/api';
 

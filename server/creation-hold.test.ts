@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { closeStore, createStore } from './store';
 import { reconcileTickets, writeTicket } from './tickets';
 import { eligible } from './runtime';
-import type { Repo } from './contracts';
+import type { Repo } from '../shared/contracts';
 
 test('chat creation holds survive restart, reconciliation and requirements edits in Automatic', async () => {
   const root = await mkdtemp(join(tmpdir(), 'backlog-creation-hold-'));

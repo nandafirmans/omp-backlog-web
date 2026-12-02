@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createApi } from './api';
 import { parseRemoteOrigin } from './access';
 import { closeStore, createStore, database } from './store';
-import type { Runtime } from './contracts';
+import type { Runtime } from '../shared/contracts';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-backlog-tailnet-'));
 const store = createStore(root);

@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import type { Runtime, Store } from './contracts';
+import type { Runtime, Store } from '../shared/contracts';
 import { database, digest, runSummaries, subscribe, token } from './store';
 import { batchInactive } from './tickets';
 import { HttpError, json, string } from './http';

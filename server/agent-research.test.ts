@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Repo, Store } from './contracts';
+import type { Repo, Store } from '../shared/contracts';
 import { formatResearchContext, researchRepository, RESEARCH_LIMITS } from './agent-research';
 import { closeStore, createStore, digest } from './store';
 import { HttpError } from './http';

@@ -6,8 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { createApi } from './api';
 import { closeStore, createStore, database, digest } from './store';
 import { closeDrafts } from './drafting';
-import type { Repo, Runtime } from './contracts';
-import type { AgentWorkspaceSnapshot } from './agent-workspace-contracts';
+import type { Repo, Runtime } from '../shared/contracts';
+import type { AgentWorkspaceSnapshot } from '../shared/agent-workspace-contracts';
 
 const root = await mkdtemp(join(tmpdir(), 'backlog-drafting-api-'));
 const workspace = join(root, 'workspace');

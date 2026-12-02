@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApi } from './api';
 import { closeStore, createStore, database, digest, token } from './store';
-import type { Runtime } from './contracts';
+import type { Runtime } from '../shared/contracts';
 
 test('settings preserve legacy defaults and other values while validating thinking and discovery boundaries', async () => {
   const root = await mkdtemp(join(tmpdir(), 'omp-settings-api-'));

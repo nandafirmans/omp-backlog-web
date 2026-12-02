@@ -1,4 +1,4 @@
-import type { Repo } from '../contracts';
+import type { Repo } from '../../shared/contracts';
 import { HttpError, json } from '../http';
 import { completions } from '../completions';
 import { inspectWorkspaceHandoff } from '../runtime';

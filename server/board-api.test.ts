@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { createApi } from './api';
 import { closeStore, createStore, database, digest, token } from './store';
 import { writeTicket } from './tickets';
-import type { Runtime } from './contracts';
+import type { Runtime } from '../shared/contracts';
 import { eligible } from './runtime';
 
 test('board transitions save position together and reject invalid placement before approval', async () => {

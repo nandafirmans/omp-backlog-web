@@ -1,5 +1,5 @@
-import type { Ticket } from '../../../server/contracts';
-import { CLAIMED_STATUSES, isClaimed } from '../../../server/contracts';
+import type { Ticket } from '../../../shared/contracts';
+import { CLAIMED_STATUSES, isClaimed } from '../../../shared/contracts';
 
 export const boardGroups: { id: string; label: string; statuses: Ticket['status'][] }[] = [
   { id: 'draft', label: 'Draft', statuses: ['draft'] },

@@ -4,7 +4,7 @@ import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFi
 import { appendFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Repo, Run, Runtime } from './contracts';
+import type { Repo, Run, Runtime } from '../shared/contracts';
 import { recipeIdentity } from './autonomy';
 import { privateProfile, provider, model } from './fixtures/native-provider';
 import { object, RpcProcess } from './rpc';

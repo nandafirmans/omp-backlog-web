@@ -1,4 +1,4 @@
-import type { AgentWorkspace } from '../../../server/agent-workspace-contracts';
+import type { AgentWorkspace } from '../../../shared/agent-workspace-contracts';
 
 
 export function acceptedComposerText(current: string, submitted: string, accepted: boolean): string {

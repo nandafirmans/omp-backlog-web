@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { TranscriptEntry } from '../../server/contracts';
+import type { TranscriptEntry } from '../../shared/contracts';
 import { diffRows, sourceRows, toolPresentation } from './transcript-presentation';
 
 function entry(fields: Partial<TranscriptEntry>): TranscriptEntry {

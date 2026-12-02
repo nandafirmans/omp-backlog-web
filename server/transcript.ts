@@ -1,4 +1,4 @@
-import type { Run, TranscriptEntry } from './contracts';
+import type { Run, TranscriptEntry } from '../shared/contracts';
 import { object } from './rpc';
 import type { Frame } from './rpc';
 

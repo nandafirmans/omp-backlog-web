@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Alert, Breadcrumb, Button, ConfigProvider, Dropdown, Grid, Input, Skeleton, Tag, theme } from 'antd';
 import { PaletteIcon, GearSixIcon, CheckIcon, DesktopIcon, SignOutIcon, BroadcastIcon, WarningCircleIcon, BellIcon } from '@phosphor-icons/react';
 import { Link, useLocation, useParams } from 'react-router';
-import type { Snapshot } from '../../server/contracts';
+import type { Snapshot } from '../../shared/contracts';
 import plan from '../../PLAN.md?raw';
 import MarkdownPreview from '../components/MarkdownPreview';
 import Workspace from '../features/workspace/Workspace';
@@ -12,7 +12,7 @@ import { sendRequest, type RequestApi } from '../lib/http';
 import { isThemeMode, themeModes, themes } from './themes';
 import { coalesce } from './coalesce';
 import type { ThemeMode } from './themes';
-import { errorMessage } from '../../server/errors';
+import { errorMessage } from '../../shared/errors';
 
 interface Session { authenticated: boolean; configured: boolean; csrf: string }
 const downloadUrl = `data:text/markdown;charset=utf-8,${encodeURIComponent(plan)}`;

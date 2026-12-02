@@ -3,9 +3,9 @@ import type { FormEvent } from 'react';
 import { Button, Checkbox, Input, InputNumber, Modal, Select, Tooltip } from 'antd';
 import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, BrainIcon, CheckCircleIcon, CoinsIcon, CpuIcon, FloppyDiskIcon, FolderOpenIcon, GaugeIcon, GearSixIcon, InfoIcon, RobotIcon, SlidersIcon, StackIcon, TerminalWindowIcon, TimerIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { useBlocker } from 'react-router';
-import type { Settings } from '../../../server/contracts';
+import type { Settings } from '../../../shared/contracts';
 import ModelPicker from '../../components/ModelPicker';
-import { errorMessage } from '../../../server/errors';
+import { errorMessage } from '../../../shared/errors';
 import { jsonRequest, type Execute, type RequestApi } from '../../lib/http';
 import { executionModels, type ExecutionModels } from '../../lib/api';
 

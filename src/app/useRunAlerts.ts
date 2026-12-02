@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { RunSummary, Snapshot, Status } from '../../server/contracts';
+import type { RunSummary, Snapshot, Status } from '../../shared/contracts';
 
 const needsYou: Status[] = ['needs_review', 'failed', 'blocked'];
 const labels: Partial<Record<Status, string>> = { needs_review: 'needs review', failed: 'failed', blocked: 'is blocked' };

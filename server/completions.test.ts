@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createApi } from './api';
 import { completions } from './completions';
 import { closeStore, createStore, database, digest, token } from './store';
-import type { Repo, Runtime } from './contracts';
+import type { Repo, Runtime } from '../shared/contracts';
 
 test('completion API authenticates and revalidates registered paths on every request', async () => {
   const root = await mkdtemp(join(tmpdir(), 'omp-completion-api-'));

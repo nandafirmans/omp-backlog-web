@@ -1,4 +1,4 @@
-import type { TranscriptEntry } from '../../server/contracts';
+import type { TranscriptEntry } from '../../shared/contracts';
 
 type Presentation = { target: string; content: string; format: 'diff' | 'text'; source: 'output' | 'input' | 'none' };
 type RecordValue = Record<string, unknown>;

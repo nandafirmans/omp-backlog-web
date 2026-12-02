@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { createStore, closeStore } from './store';
 import { eligible, parseResult } from './runtime';
 import { FrameDecoder } from './rpc';
-import type { Repo, Run, Ticket } from './contracts';
+import type { Repo, Run, Ticket } from '../shared/contracts';
 const root = await mkdtemp(join(tmpdir(), 'omp-scheduler-acceptance-'));
 const store = createStore(root);
 afterAll(async () => { closeStore(store); await rm(root, { recursive: true, force: true }); });

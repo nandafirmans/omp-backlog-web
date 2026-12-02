@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { Ticket } from '../../../server/contracts';
+import type { Ticket } from '../../../shared/contracts';
 import { boardGroups, canMoveTicket, dropBefore, edgeScroll, groupFor, insertionOrder, sameBoardRevision, transitionFor } from './ticketBoard.ts';
 
 function ticket(id: string, status: Ticket['status'], order = 1): Ticket {

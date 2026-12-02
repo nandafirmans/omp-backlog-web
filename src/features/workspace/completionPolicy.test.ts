@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { CompletionPolicy } from '../../../server/contracts';
+import type { CompletionPolicy } from '../../../shared/contracts';
 import { commissionedRecipe, completionDraft } from './completionPolicy.ts';
 
 const policy: Extract<CompletionPolicy, { mode: 'autonomous' }> = {

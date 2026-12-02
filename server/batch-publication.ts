@@ -1,8 +1,8 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { BatchOperation, BatchReview, ProposalSet, TaskProposal } from './agent-workspace-contracts';
-import type { Repo, Store } from './contracts';
+import type { BatchOperation, BatchReview, ProposalSet, TaskProposal } from '../shared/agent-workspace-contracts';
+import type { Repo, Store } from '../shared/contracts';
 import { database, digest, getBlob, putBlob, token } from './store';
 import { validateTaskExtraction } from './task-extraction';
 import { atomicPublish, attachmentReferences, batchInactive, batchReserved, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, readTicket, reconcileTickets, safePath, serializeWrite, validTicketId, validateCompleteTicket } from './tickets';

@@ -4,8 +4,8 @@ import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyI
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router';
-import type { AgentWorkspace, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseGenerationModels, ResponseOperation } from '../../../server/agent-workspace-contracts';
-import type { DraftContext, DraftPreparation, DraftSnapshot } from '../../../server/drafting-contracts';
+import type { AgentWorkspace, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseGenerationModels, ResponseOperation } from '../../../shared/agent-workspace-contracts';
+import type { DraftContext, DraftPreparation, DraftSnapshot } from '../../../shared/drafting-contracts';
 import type { UploadAttachments } from '../../lib/attachments';
 import ChatCodeBlock from './ChatCodeBlock';
 import MarkdownEditor from '../../components/MarkdownEditor';
@@ -14,7 +14,7 @@ import { acceptedComposerText, mergeWorkspaceRuntime } from './agentWorkspaceSta
 import { clearPendingTurn, pendingAgentTurn, pendingTurnBody, readPendingTurn, storePendingTurn, type PendingAgentTurn } from './pendingAgentTurn';
 import ModelPicker from '../../components/ModelPicker';
 import './AgentTicketDraft.css';
-import { errorMessage } from '../../../server/errors';
+import { errorMessage } from '../../../shared/errors';
 
 interface Props {
   repoId: string;

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Repo, Run, Runtime } from './contracts';
+import type { Repo, Run, Runtime } from '../shared/contracts';
 import { createApi } from './api';
 import { checkSuggestions, trialCheck } from './autonomy-policy';
 import { closeStore, createStore, database, digest, token } from './store';

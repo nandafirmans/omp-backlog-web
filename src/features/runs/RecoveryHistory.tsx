@@ -1,5 +1,5 @@
 import { Tag } from 'antd';
-import type { RecoveryHistory as Attempt, RunSummary } from '../../../server/contracts';
+import type { RecoveryHistory as Attempt, RunSummary } from '../../../shared/contracts';
 
 const outcomes: Record<Attempt['state'], string> = {
   observed: 'Failure observed', authorized: 'Recovering', dispatched: 'Recovering', paused: 'Recovery paused',

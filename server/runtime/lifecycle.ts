@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { HostVerification, RecoveryHistory, Run, Store, Ticket } from '../contracts';
-import { isClaimed, runEngineeringMode } from '../contracts';
+import type { HostVerification, RecoveryHistory, Run, Store, Ticket } from '../../shared/contracts';
+import { isClaimed, runEngineeringMode } from '../../shared/contracts';
 import { reconcileTickets } from '../tickets';
 import { accountedTokens, object } from '../rpc';
 import { classifyEngineeringFailure, missingAuthoredArtifact, recoveryAllowance, recoveryCategory, recoveryDiagnostic, recoveryFingerprint, repairReserve } from '../recovery';

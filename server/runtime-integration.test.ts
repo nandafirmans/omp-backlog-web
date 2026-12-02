@@ -6,7 +6,7 @@ import { watch } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Repo, Run, Runtime, Settings, Store } from './contracts';
+import type { Repo, Run, Runtime, Settings, Store } from '../shared/contracts';
 import { createRuntime, inspectWorkspaceHandoff } from './runtime';
 import { closeStore, createStore, database, subscribe } from './store';
 import { writeTicket } from './tickets';

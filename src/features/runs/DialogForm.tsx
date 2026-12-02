@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
 import { Button, Checkbox, Input, Radio, Select } from 'antd';
 import { ChatCircleDotsIcon, CheckCircleIcon, PaperPlaneRightIcon, XIcon } from '@phosphor-icons/react';
-import type { Dialog } from '../../../server/contracts';
-import type { DialogForm as ParsedForm, FormField } from '../../../server/form-dialog';
+import type { Dialog } from '../../../shared/contracts';
+import type { DialogForm as ParsedForm, FormField } from '../../../shared/form-dialog';
 import MarkdownEditor from '../../components/MarkdownEditor';
 import { runsApi } from '../../lib/api';
 import type { Execute, RequestApi } from '../../lib/http';

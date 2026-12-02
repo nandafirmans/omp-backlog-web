@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button, Input, InputNumber, Modal, Select, Tag } from 'antd';
 import { useBlocker } from 'react-router';
-import type { CheckSuggestion, CheckTrial, Repo, Settings, VerificationRecipe } from '../../../server/contracts';
+import type { CheckSuggestion, CheckTrial, Repo, Settings, VerificationRecipe } from '../../../shared/contracts';
 import type { Execute, RequestApi } from '../../lib/http';
 import { executionModels } from '../../lib/api';
 import { commandText, commissionedRecipe, completionDraft, parseCommand } from './completionPolicy';
 import type { CompletionDraft } from './completionPolicy';
-import { errorMessage } from '../../../server/errors';
+import { errorMessage } from '../../../shared/errors';
 
 interface Props {
   repo: Repo;

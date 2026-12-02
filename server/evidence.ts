@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Run, Store, Ticket, VerificationReceipt } from './contracts';
+import type { Run, Store, Ticket, VerificationReceipt } from '../shared/contracts';
 import { digest } from './store';
 import { object } from './rpc';
 import { readSafe, safePath } from './tickets';

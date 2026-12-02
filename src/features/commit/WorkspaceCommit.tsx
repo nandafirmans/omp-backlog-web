@@ -4,13 +4,13 @@ import type { TreeDataNode } from 'antd';
 import { ArrowClockwiseIcon, ArrowLeftIcon, CheckCircleIcon, ColumnsIcon, FileCodeIcon, FileCssIcon, FileHtmlIcon, FileIcon, FileImageIcon, FileJsIcon, FileJsxIcon, FileLockIcon, FileMdIcon, FilePyIcon, FileRsIcon, FileSqlIcon, FileSvgIcon, FileTsIcon, FileTsxIcon, FileTxtIcon, FolderSimpleIcon, GitCommitIcon, ListBulletsIcon, RobotIcon, RowsIcon, TrashIcon, TreeStructureIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import type { Icon } from '@phosphor-icons/react';
 import { useBlocker, useLinkClickHandler, useNavigate } from 'react-router';
-import type { Repo, WorkspaceReview } from '../../../server/contracts';
+import type { Repo, WorkspaceReview } from '../../../shared/contracts';
 import { jsonRequest, type RequestApi } from '../../lib/http';
 import { reconcileWorkspace } from '../../lib/api';
 import WorkspaceDiff from './WorkspaceDiff';
 import { fileTree } from './fileTree';
 import type { FileTreeNode } from './fileTree';
-import { errorMessage } from '../../../server/errors';
+import { errorMessage } from '../../../shared/errors';
 
 interface Props { repo: Repo; api: RequestApi; disabled: boolean; onCommitted: () => Promise<void> }
 const json = (body: unknown) => jsonRequest('POST', body);

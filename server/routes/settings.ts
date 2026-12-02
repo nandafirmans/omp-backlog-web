@@ -1,8 +1,8 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { Repo, Settings } from '../contracts';
-import { THINKING_LEVELS } from '../contracts';
+import type { Repo, Settings } from '../../shared/contracts';
+import { THINKING_LEVELS } from '../../shared/contracts';
 import { within } from '../store';
 import { reconcileTickets } from '../tickets';
 import { HttpError, json, string } from '../http';

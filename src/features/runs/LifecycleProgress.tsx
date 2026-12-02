@@ -1,5 +1,5 @@
 import { Tag } from 'antd';
-import type { RunSummary } from '../../../server/contracts';
+import type { RunSummary } from '../../../shared/contracts';
 import { lifecycleLabels } from '../../lib/lifecyclePresentation';
 import RecoveryHistory from './RecoveryHistory';
 

@@ -2,12 +2,12 @@ import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, FloppyDiskIcon, WarningC
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'antd';
 import { Link } from 'react-router';
-import type { Repo, RunSummary, Ticket } from '../../../server/contracts';
+import type { Repo, RunSummary, Ticket } from '../../../shared/contracts';
 import type { Execute, RequestApi } from '../../lib/http';
 import { runsApi, ticketsApi } from '../../lib/api';
 import MarkdownEditor from '../../components/MarkdownEditor';
 import RecoveryHistory from '../runs/RecoveryHistory';
-import { hasStatus } from '../../../server/errors';
+import { hasStatus } from '../../../shared/errors';
 
 interface Props {
   repo: Repo; ticket: Ticket; run: RunSummary; api: RequestApi; disabled: boolean;

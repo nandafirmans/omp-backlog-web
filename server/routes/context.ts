@@ -1,7 +1,7 @@
 import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { resolve } from 'node:path';
-import type { Runtime, Store } from '../contracts';
+import type { Runtime, Store } from '../../shared/contracts';
 import { within } from '../store';
 import { MAX_MARKDOWN } from '../tickets';
 import { HttpError } from '../http';

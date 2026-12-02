@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import type { Repo } from '../contracts';
-import { errorMessage } from '../errors';
+import type { Repo } from '../../shared/contracts';
+import { errorMessage } from '../../shared/errors';
 import { redact } from './state';
 
 export async function command(cwd: string, args: string[]): Promise<string> {

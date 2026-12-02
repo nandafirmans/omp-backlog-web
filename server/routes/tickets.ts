@@ -1,7 +1,7 @@
 import { extname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { Repo } from '../contracts';
-import { isClaimed } from '../contracts';
+import type { Repo } from '../../shared/contracts';
+import { isClaimed } from '../../shared/contracts';
 import { runSummaries } from '../store';
 import { MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, deleteTickets, reconcileTickets, ticketDirectory, uploadAttachment, validAttachmentName, writeTicket } from '../tickets';
 import { HttpError, json, string } from '../http';

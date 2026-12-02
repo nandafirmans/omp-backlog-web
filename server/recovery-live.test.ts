@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Repo, Run, Runtime } from './contracts';
+import type { Repo, Run, Runtime } from '../shared/contracts';
 import { recipeIdentity } from './autonomy';
 import { discoverExecutionModels } from './drafting';
 import { recoveryFingerprint } from './recovery';

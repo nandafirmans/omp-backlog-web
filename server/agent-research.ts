@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
-import type { Repo, Store } from './contracts';
-import type { ResearchReference, ResearchResult } from './agent-research-contracts';
+import type { Repo, Store } from '../shared/contracts';
+import type { ResearchReference, ResearchResult } from '../shared/agent-research-contracts';
 import { resolveDraftReference } from './completions';
 import { digest, within } from './store';
 import { HttpError } from './http';

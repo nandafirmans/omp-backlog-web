@@ -6,7 +6,7 @@ import { createStore, closeStore, database } from './store';
 import { createApi } from './api';
 import { reconcileTickets, safePath, snapshotTicket, uploadAttachment, writeTicket } from './tickets';
 import { eligible } from './runtime';
-import type { Repo, Runtime } from './contracts';
+import type { Repo, Runtime } from '../shared/contracts';
 
 const root = await mkdtemp(join(tmpdir(), 'omp-backlog-acceptance-'));
 const store = createStore(join(root, 'private'));

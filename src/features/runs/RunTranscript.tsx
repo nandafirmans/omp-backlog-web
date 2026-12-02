@@ -4,7 +4,7 @@ import { InfoIcon } from '@phosphor-icons/react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { Run, TranscriptEntry } from '../../../server/contracts';
+import type { Run, TranscriptEntry } from '../../../shared/contracts';
 import { toolPresentation } from '../../lib/transcript-presentation';
 import TranscriptCode from '../../components/TranscriptCode';
 import './RunTranscript.css';

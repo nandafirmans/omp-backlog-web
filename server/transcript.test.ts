@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { Run } from './contracts';
+import type { Run } from '../shared/contracts';
 import { redactTranscript, RunConversation, settleConversation, transcriptValue } from './transcript';
 
 function run() { return { transcript: 'Old plain transcript\n', status: 'running' } as Run; }

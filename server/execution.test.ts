@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import type { Run, Runtime, Settings } from './contracts';
+import type { Run, Runtime, Settings } from '../shared/contracts';
 import { createApi } from './api';
 import { parseExecutionOverrides, resolveRunConfiguration, sampleRunState } from './execution';
 import { closeStore, createStore, database, digest, token } from './store';

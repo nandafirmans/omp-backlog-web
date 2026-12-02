@@ -1,7 +1,7 @@
 import { ArrowClockwiseIcon, BrainIcon, CoinsIcon, CpuIcon, FloppyDiskIcon, GearSixIcon, InfoIcon, RocketLaunchIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, InputNumber, Modal, Select, Tooltip } from 'antd';
-import type { ExecutionOverrides, Settings, Ticket } from '../../../server/contracts';
+import type { ExecutionOverrides, Settings, Ticket } from '../../../shared/contracts';
 import type { Execute, RequestApi } from '../../lib/http';
 import { executionModels, ticketsApi, type ExecutionModels } from '../../lib/api';
 import ModelPicker from '../../components/ModelPicker';

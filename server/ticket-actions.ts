@@ -1,4 +1,4 @@
-import type { Store, Ticket } from './contracts';
+import type { Store, Ticket } from '../shared/contracts';
 import { HttpError, string } from './http';
 import { reviewRecovery } from './recovery';
 

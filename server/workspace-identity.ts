@@ -1,7 +1,7 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import type { Repo, Store, WorkspaceIdentity } from './contracts';
-import { isClaimed } from './contracts';
+import type { Repo, Store, WorkspaceIdentity } from '../shared/contracts';
+import { isClaimed } from '../shared/contracts';
 import { runSummaries, within } from './store';
 import { HttpError } from './http';
 

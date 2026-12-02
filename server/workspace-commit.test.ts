@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { createApi } from './api';
 import { closeStore, createStore, database } from './store';
 import { commitWorkspace, reviewWorkspace, workspaceOperation } from './workspace-commit';
-import type { Repo, Run, Runtime, WorkspaceReview } from './contracts';
+import type { Repo, Run, Runtime, WorkspaceReview } from '../shared/contracts';
 
 async function fixture(work: (context: { repo: Repo; store: ReturnType<typeof createStore>; git: (...args: string[]) => Promise<string>; request: (action: string, input: unknown, auth?: boolean, csrf?: boolean) => Promise<Response> }) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), 'workspace-commit-test-'));

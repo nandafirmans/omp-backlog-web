@@ -1,4 +1,4 @@
-import type { CompletionPolicy, VerificationRecipe } from '../../../server/contracts';
+import type { CompletionPolicy, VerificationRecipe } from '../../../shared/contracts';
 
 export interface CompletionDraft {
   mode: 'human' | 'autonomous';

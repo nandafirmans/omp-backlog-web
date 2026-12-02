@@ -3,7 +3,7 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createApi } from './api';
-import type { Run, Runtime } from './contracts';
+import type { Run, Runtime } from '../shared/contracts';
 import { closeStore, createStore, database, digest, token } from './store';
 import { writeTicket } from './tickets';
 import { parseResult, eligible } from './runtime';

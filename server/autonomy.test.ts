@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Repo, Run, Store, VerificationRecipe } from './contracts';
+import type { Repo, Run, Store, VerificationRecipe } from '../shared/contracts';
 import { closeStore, createStore, digest } from './store';
 import { assertCandidate, captureBaseline, captureCandidate, publishCandidate, recipeIdentity, reconcilePublication, verifyCandidate } from './autonomy';
 import { assertWorkspaceIdentity, inspectWorkspaceIdentity } from './workspace-identity';

@@ -1,14 +1,14 @@
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Repo, Run, Status, Ticket } from '../contracts';
-import { isClaimed } from '../contracts';
+import type { Repo, Run, Status, Ticket } from '../../shared/contracts';
+import { isClaimed } from '../../shared/contracts';
 import { accountedTokens, object } from '../rpc';
 import { RunConversation, settleConversation, transcriptValue } from '../transcript';
 import { recoveryCategory } from '../recovery';
 import { captureLeftover } from '../autonomy';
 import { assertWorkspaceIdentity } from '../workspace-identity';
 import { groupMembers } from '../process-identity';
-import { errorMessage } from '../errors';
+import { errorMessage } from '../../shared/errors';
 import type { Execution, RuntimeState } from './state';
 import { privateDir, redact } from './state';
 import { command, changedPaths, inspectWorkspaceHandoff } from './git';

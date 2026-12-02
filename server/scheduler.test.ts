@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createStore, closeStore, subscribe } from './store';
 import { createRuntime } from './runtime';
 import { writeTicket } from './tickets';
-import type { Repo, Run } from './contracts';
+import type { Repo, Run } from '../shared/contracts';
 
 test('paused queue never launches; duplicate wakes launch once; crash recovery never replays', async () => {
   const root = await mkdtemp(join(tmpdir(), 'omp-queue-test-'));

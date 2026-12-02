@@ -1,4 +1,4 @@
-import type { Lifecycle, Run } from '../../server/contracts';
+import type { Lifecycle, Run } from '../../shared/contracts';
 
 export const lifecycleLabels: Record<Lifecycle['phase'], string> = {
   implementing: 'Implementing', verifying: 'Host verification', reviewing: 'Independent review', correcting: 'Correcting', recovering: 'Recovering', publishing: 'Local publication', complete: 'Complete', assistance: 'Needs assistance',
