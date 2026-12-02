@@ -42,16 +42,16 @@ This tier is **not** part of ordinary CI. The project does not lock an OMP distr
 Run the groups explicitly, with paid tests disabled:
 
 ```sh
-OMP_BACKLOG_NATIVE_TESTS=1 OMP_BACKLOG_LIVE_TESTS=0 BUN_CONFIG_NO_ENV=1 bun test server/recovery-native.test.ts
-OMP_BACKLOG_NATIVE_TESTS=1 OMP_BACKLOG_LIVE_TESTS=0 BUN_CONFIG_NO_ENV=1 bun test server/rpc-native.test.ts
-OMP_BACKLOG_NATIVE_TESTS=1 OMP_BACKLOG_LIVE_TESTS=0 BUN_CONFIG_NO_ENV=1 bun test server/engineering-native.test.ts server/restricted-native.test.ts
+OMP_BACKLOG_NATIVE_TESTS=1 OMP_BACKLOG_LIVE_TESTS=0 BUN_CONFIG_NO_ENV=1 bun test server/runtime/recovery-native.test.ts
+OMP_BACKLOG_NATIVE_TESTS=1 OMP_BACKLOG_LIVE_TESTS=0 BUN_CONFIG_NO_ENV=1 bun test server/runtime/rpc-native.test.ts
+OMP_BACKLOG_NATIVE_TESTS=1 OMP_BACKLOG_LIVE_TESTS=0 BUN_CONFIG_NO_ENV=1 bun test server/runtime/engineering-native.test.ts server/runtime/restricted-native.test.ts
 ```
 
 Recovery/RPC synthetic tests execute the real installed `omp`, native tools, journals and host checks against a bounded loopback no-auth `native-proof/synthetic-proof` endpoint; they do not call a paid model. Their [private profile](../server/fixtures/native-provider.ts) allowlists inherited environment keys, creates private HOME/XDG/auth discovery roots and disables retries, model fallback and unrelated background model features. Recovery child bootstrapping applies that environment before runtime initialization. Retained private `/tmp/omp-recovery-native-*/proof.json` bundles and incremental event streams distinguish pass, failure and inconclusive results; inspect printed paths rather than uploading private runtime trees to CI. Configuration isolation is not an OS filesystem/network sandbox.
 
 Discovery/engineering controls additionally require an already installed and configured pstack fork with `skill:poteto-mode`, `skill:pstack-pi` and native `task`. They inspect real installed author discovery and disabled/missing controls without submitting inference; discovery is not proof of model quality or playbook adherence. Unlike private synthetic profiles, installed-discovery positive controls load the operator's installed configuration: inspect/trust those plugins first. No command here installs or alters global configuration.
 
-**Known unresolved failure:** `server/rpc-native.test.ts` retains the discarded-turn accounting assertion: known usage totals **146 tokens** on the active branch but reports zero off-branch, including the final RPC sample. The documented 18.18.1 native results include this failure. Do not weaken assertions, filter it out while claiming a full native pass, or hide the command with `continue-on-error`. Run groups independently and report each outcome. Original-session accounting continuity is not complete lifetime usage or provider-billing proof. See [native evidence and limitations](current-agent-workflow.md#native-synthetic-provider-recovery).
+**Known unresolved failure:** `server/runtime/rpc-native.test.ts` retains the discarded-turn accounting assertion: known usage totals **146 tokens** on the active branch but reports zero off-branch, including the final RPC sample. The documented 18.18.1 native results include this failure. Do not weaken assertions, filter it out while claiming a full native pass, or hide the command with `continue-on-error`. Run groups independently and report each outcome. Original-session accounting continuity is not complete lifetime usage or provider-billing proof. See [native evidence and limitations](current-agent-workflow.md#native-synthetic-provider-recovery).
 
 ## Tier C — explicitly authorized paid inference
 
@@ -60,9 +60,9 @@ Never enable this tier for an ordinary PR/push job or infer authorization from T
 After new explicit authorization for the chosen test, run only its exact file, for example:
 
 ```sh
-OMP_BACKLOG_NATIVE_TESTS=0 OMP_BACKLOG_LIVE_TESTS=1 BUN_CONFIG_NO_ENV=1 bun test server/recovery-live.test.ts
+OMP_BACKLOG_NATIVE_TESTS=0 OMP_BACKLOG_LIVE_TESTS=1 BUN_CONFIG_NO_ENV=1 bun test server/runtime/recovery-live.test.ts
 ```
 
-Other separately selectable paid suites are `server/engineering-live.test.ts` and `server/concurrency-live.test.ts`; do not enable the flag on an unqualified `bun test`. The recovery fixture fixes Standard mode, `openai-codex/gpt-6.1-sol`, low thinking, 500,000 reported tokens, ten minutes, one correction and one recovery. Other live suites use their own finite limits; `OMP_BACKLOG_LIVE_MODEL` does not override the recovery fixture's fixed model. Reported-token caps are best effort, not hard lifetime-consumption or monetary limits.
+Other separately selectable paid suites are `server/runtime/engineering-live.test.ts` and `server/runtime/concurrency-live.test.ts`; do not enable the flag on an unqualified `bun test`. The recovery fixture fixes Standard mode, `openai-codex/gpt-6.1-sol`, low thinking, 500,000 reported tokens, ten minutes, one correction and one recovery. Other live suites use their own finite limits; `OMP_BACKLOG_LIVE_MODEL` does not override the recovery fixture's fixed model. Reported-token caps are best effort, not hard lifetime-consumption or monetary limits.
 
 Only naturally occurring failure followed by observed original-session recovery can establish `NATURAL_LIVE_RECOVERY_PASS`; synthetic injected recovery cannot. The prior real-provider CSV trial remains **PARTIAL** (first-attempt success, no recovery), not a new recovery pass. No Tier C execution is authorized by adding this workflow or guide. See [latest real-provider evidence](current-agent-workflow.md#latest-real-provider-validation) and [accounting limits](current-agent-workflow.md#live-recovery-fixture-and-accounting-limits).

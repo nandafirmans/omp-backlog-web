@@ -117,7 +117,7 @@ Both modes retain host scheduling, revision-bound evidence, host verification, f
 
 Pstack run conversation/transcript records the router path observed in OMP's native invocation message. Skill/playbook reads remain tool observations, not proof of adherence or acceptance. Package revision is not inferred from a skill name. See [current mode behavior and verification](docs/current-agent-workflow.md#implementation-and-verification).
 
-Optional installed-environment discovery checks use `OMP_BACKLOG_NATIVE_TESTS=1 bun test server/engineering-native.test.ts`. They exercise the author RPC launch profile with installed, disabled, and isolated missing-plugin controls plus a synthetic project-local verification skill. They submit no inference and do not prove live-provider completion.
+Optional installed-environment discovery checks use `OMP_BACKLOG_NATIVE_TESTS=1 bun test server/runtime/engineering-native.test.ts`. They exercise the author RPC launch profile with installed, disabled, and isolated missing-plugin controls plus a synthetic project-local verification skill. They submit no inference and do not prove live-provider completion.
 
 ### Create with agent (optional)
 
@@ -287,7 +287,7 @@ bun run test
 Installed-OMP deterministic recovery, with no paid provider or real authentication:
 
 ```bash
-OMP_BACKLOG_NATIVE_TESTS=1 bun test server/recovery-native.test.ts
+OMP_BACKLOG_NATIVE_TESTS=1 bun test server/runtime/recovery-native.test.ts
 ```
 
 This uses private disposable configuration, a loopback synthetic model provider and real native tools, host checks, same-session repair, restricted review and guarded publication. Proof paths are printed and retained under `/tmp/omp-recovery-native-*/proof.json`. See [native recovery validation](docs/current-agent-workflow.md#native-synthetic-provider-recovery) for scenarios, negative-control coverage and limits. This is not natural real-model recovery. The separate `rpc-native.test.ts` suite retains its known failing discarded-turn cumulative-usage assertion; do not describe the entire native suite as green.

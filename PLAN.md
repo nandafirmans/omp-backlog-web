@@ -513,7 +513,7 @@ This extends section 10 rather than replacing its remaining handoff/proof requir
 
 #### P0.3: native injected recovery validation
 
-- Added opt-in `server/recovery-native.test.ts`, reusing the RPC native test's private synthetic-provider profile. Actual installed OMP executes source writes/checks and same-journal continuation; production recovery behavior is unchanged.
+- Added opt-in `server/runtime/recovery-native.test.ts`, reusing the RPC native test's private synthetic-provider profile. Actual installed OMP executes source writes/checks and same-journal continuation; production recovery behavior is unchanged.
 - Native synthetic scenarios cover failed host verification correction, independently reproduced author blocker and incomplete original criterion reporting. Each successful recovery requires fresh host verification, a distinct restricted native reviewer, exactly one guarded local commit and durable Done after SQLite/runtime restart. Native negative controls reject nonreproducible blocker claims and reviewer tool escalation; protocol suites retain broader policy/budget/revision/ownership/drift controls.
 - November 8 validation passed all six native recovery/negative/cleanup tests on OMP 18.18.1, closing the scripted native recovery integration gap as **NATIVE_INJECTED_RECOVERY_PASS**. This is not **NATURAL_LIVE_RECOVERY_PASS**: November 8's CSV real-provider result remains PARTIAL, with natural recovery and complete lifetime usage still unproven. [Commands, retained proof and limitations](docs/current-agent-workflow.md#native-synthetic-provider-recovery).
 
