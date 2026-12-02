@@ -8,7 +8,7 @@ import DialogForm from './DialogForm';
 import { isClaimed } from '../../../shared/contracts';
 import RunTranscript from './RunTranscript';
 import RunUsage from './RunUsage';
-import BudgetRetry, { budgetExhausted } from '../tickets/BudgetRetry';
+import BudgetRetry, { budgetExhausted } from './BudgetRetry';
 import LifecycleProgress from './LifecycleProgress';
 import { lifecycleLabels, lifecycleOwnsCompletion } from '../../lib/lifecyclePresentation';
 import { errorMessage } from '../../../shared/errors';
