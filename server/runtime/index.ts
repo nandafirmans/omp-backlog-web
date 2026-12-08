@@ -8,7 +8,7 @@ import { createControls } from './controls';
 
 export { inspectWorkspaceHandoff } from './git';
 export { eligible } from './scheduler';
-export { parseResult } from './session';
+export { parseResult } from './frames';
 export { assertAutonomyAuthority, safeIncompleteVerificationRecovery } from './lifecycle';
 
 /** Compose the runtime's jobs around one shared state; each job lives in `server/runtime/`. */
