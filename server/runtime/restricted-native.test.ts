@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { installProfile, privateArgs } from '../drafting/drafting';
+import { installProfile, privateArgs } from './omp-profile';
 import { object, RpcProcess } from './rpc';
 
 const nativeTest = process.env.OMP_BACKLOG_NATIVE_TESTS === '1' ? test : test.skip;

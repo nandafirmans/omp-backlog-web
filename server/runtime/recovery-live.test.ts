@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Repo, Run, Runtime } from '../../shared/contracts';
 import { recipeIdentity } from '../autonomy/autonomy';
-import { discoverExecutionModels } from '../drafting/drafting';
+import { discoverExecutionModels } from './omp-profile';
 import { recoveryFingerprint } from './recovery';
 import { createRuntime } from './index';
 import { closeStore, createStore, subscribe } from '../store';

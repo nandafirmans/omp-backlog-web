@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IndependentReview, Repo, Run, Store, Ticket } from '../../shared/contracts';
-import { checkOmpMajor, installProfile, privateArgs } from '../drafting/drafting';
+import { checkOmpMajor, installProfile, privateArgs } from '../runtime/omp-profile';
 import { accountedTokens, object, RpcProcess, type Frame } from '../runtime/rpc';
 import { assertCandidate, recipeIdentity } from './autonomy';
 import { redactTranscript } from '../runtime/transcript';

@@ -6,7 +6,7 @@ import { THINKING_LEVELS } from '../../shared/contracts';
 import { within } from '../store';
 import { reconcileTickets } from '../tickets/tickets';
 import { HttpError, json, string } from '../http/http';
-import { discoverExecutionModels } from '../drafting/drafting';
+import { discoverExecutionModels } from '../runtime/omp-profile';
 import type { RouteContext } from './context';
 import { body, permittedPath } from './context';
 

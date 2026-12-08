@@ -12,7 +12,7 @@ import { sampleRunState } from './run-config';
 import { assertCandidate, captureCandidate } from '../autonomy/autonomy';
 import { assertEngineeringWorkflow, ENGINEERING_AUTHORITY, observeEngineeringInvocation, PSTACK_ENGINEERING, STANDARD_ENGINEERING } from './engineering';
 import { assertWorkspaceIdentity } from '../workspace/workspace-identity';
-import { checkOmpMajor } from '../drafting/drafting';
+import { checkOmpMajor } from './omp-profile';
 import { parseDialogForm } from '../../shared/form-dialog';
 import { identity } from './process-identity';
 import { runSummaries } from '../store';
