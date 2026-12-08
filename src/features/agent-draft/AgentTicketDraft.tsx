@@ -14,7 +14,8 @@ import { asReadable, displayText, legacyExtractionPrefix } from './messageText';
 import MarkdownEditor from '../../components/MarkdownEditor';
 import { jsonRequest, type RequestApi } from '../../lib/http';
 import { acceptedComposerText, mergeWorkspaceRuntime } from './agentWorkspaceState';
-import { clearPendingTurn, pendingAgentTurn, pendingTurnBody, readPendingTurn, storePendingTurn, type PendingAgentTurn } from './pendingAgentTurn';
+import { pendingAgentTurn, pendingTurnBody, type PendingAgentTurn } from './pendingAgentTurn';
+import { usePendingTurn } from './usePendingTurn';
 import ModelPicker from '../../components/ModelPicker';
 import './AgentTicketDraft.css';
 import { errorMessage } from '../../../shared/errors';
@@ -56,11 +57,8 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
   const [excluded, setExcluded] = useState<string[]>([]);
   const intent = 'discussion';
   const [researchPaths, setResearchPaths] = useState('');
-  const [pending, setPending] = useState<PendingAgentTurn>();
-  const [pendingReady, setPendingReady] = useState(false);
-  const [pendingUnknown, setPendingUnknown] = useState(false);
-  const [pendingCheckFailed, setPendingCheckFailed] = useState(false);
-  const openedWorkspace = useRef('');
+  const pendingTurn = usePendingTurn();
+  const { pending, ready: pendingReady, settle: settlePending, markUnknown: markPendingUnknown } = pendingTurn;
   const [prepared, setPrepared] = useState<{ input: string; value: DraftPreparation }>();
   const [operation, setOperation] = useState('Loading chats…');
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -133,15 +131,11 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     setReplies({});
     setGenerationModels(undefined); setGenerationModel(''); setGenerationThinking('');
     localStorage.setItem(selectionKey, value.workspace.id);
-    openedWorkspace.current = value.workspace.id;
-    setPending(undefined); setPendingReady(false); setPendingUnknown(false); setPendingCheckFailed(false);
-    void readPendingTurn(value.workspace.id).then(turn => {
-      if (!alive.current || openedWorkspace.current !== value.workspace.id) return;
-      setPending(turn); setPendingReady(true);
+    void pendingTurn.open(value.workspace.id, turn => {
       if (turn?.replyResponseIndex !== undefined && turn.composerText !== undefined) {
         setReplies({ [turn.replyResponseIndex]: turn.composerText });
       }
-    }).catch(cause => { if (alive.current) { setError(errorMessage(cause)); setPendingCheckFailed(true); } });
+    }).catch(cause => { if (alive.current) setError(errorMessage(cause)); });
     setBatchOperations(value.batchOperations ?? []);
     setResponseOperations(value.responseOperations ?? []);
     setEligibleResponseIndices(value.eligibleResponseIndices ?? []);
@@ -208,18 +202,14 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         if (!cancelled && pending) adoptAcceptedDraft(pending, receipt?.accepted === true);
         const value = await api<AgentWorkspaceSnapshot>(path);
         if (cancelled) return;
-        setSnapshot(value.draft);
-        setEligibleResponseIndices(value.eligibleResponseIndices ?? []);
-        setResponseOperations(value.responseOperations ?? []);
-        setWorkspace(current => current ? mergeWorkspaceRuntime(current, value.workspace) : current);
+        applyRuntime(value);
         if (pending) {
           adoptAcceptedDraft(pending, receipt?.accepted === true, value.workspace);
           if (receipt?.accepted || receipt?.resolved) {
-            await clearPendingTurn(pending);
+            await settlePending(pending);
             if (cancelled) return;
-            setPending(undefined); setPendingUnknown(false);
           } else {
-            setPendingUnknown(true);
+            markPendingUnknown();
             if (value.draft?.status !== 'busy') return;
           }
         }
@@ -232,7 +222,14 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     };
     timer = window.setTimeout(() => void poll(), 350);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [api, path, snapshot?.status, pending]);
+  }, [api, path, snapshot?.status, pending, settlePending, markPendingUnknown]);
+
+  function applyRuntime(value: AgentWorkspaceSnapshot) {
+    setSnapshot(value.draft);
+    setEligibleResponseIndices(value.eligibleResponseIndices ?? []);
+    setResponseOperations(value.responseOperations ?? []);
+    setWorkspace(current => current ? mergeWorkspaceRuntime(current, value.workspace) : current);
+  }
 
   async function run(name: string, work: () => Promise<void>) {
     if (locked.current || disabled) return;
@@ -308,10 +305,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     const value = await api<AgentWorkspaceSnapshot>(`${path}/connect`, json({}));
     if (!alive.current) { await api(`${path}/session`, { method: 'DELETE' }); throw new Error('Chat closed while connecting.'); }
     session.current = value.workspace.id;
-    setSnapshot(value.draft);
-    setEligibleResponseIndices(value.eligibleResponseIndices ?? []);
-    setResponseOperations(value.responseOperations ?? []);
-    setWorkspace(current => current ? mergeWorkspaceRuntime(current, value.workspace) : current);
+    applyRuntime(value);
     remember(value.workspace); setPrepared(undefined);
     return value;
   }
@@ -333,17 +327,14 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     if (alive.current) adoptAcceptedDraft(turn, receipt.accepted);
     const value = await api<AgentWorkspaceSnapshot>(path);
     if (!alive.current) return true;
-    setSnapshot(value.draft);
-    setEligibleResponseIndices(value.eligibleResponseIndices ?? []);
-    setResponseOperations(value.responseOperations ?? []);
-    setWorkspace(current => current ? mergeWorkspaceRuntime(current, value.workspace) : current);
+    applyRuntime(value);
     remember(value.workspace);
     adoptAcceptedDraft(turn, receipt.accepted, value.workspace);
     if (receipt.accepted || receipt.resolved) {
-      await clearPendingTurn(turn); setPending(undefined); setPendingUnknown(false);
+      await pendingTurn.settle(turn);
       return true;
     }
-    setPendingUnknown(true);
+    pendingTurn.markUnknown();
     return false;
   }
 
@@ -380,8 +371,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
       const turn = pendingAgentTurn(workspace!.id, body);
       turn.composerText = text;
       if (clarification) turn.replyResponseIndex = clarification.responseIndex;
-      await storePendingTurn(turn);
-      setPending(turn); setPendingUnknown(false);
+      await pendingTurn.track(turn);
       setOperation('Starting discussion turn…');
       await submitTurn(turn);
     });
@@ -596,7 +586,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         <details className="agent-safety-help"><summary>Process &amp; context limits</summary><p>Sending connects automatically. Leaving stops the owned child; saved discussion remains. No turn is replayed automatically. The process is capability-restricted, not an OS sandbox.</p><p>Only bounded recent text and plan context are supplied to new turns. Staged files live only in this tab until sent; reload requires reattaching their bytes.</p></details>
         </div>
       </Modal>
-    {workspace && (pending || (!pendingReady && pendingCheckFailed)) && <PendingTurnPanel pending={pending} storageUnchecked={!pendingReady} unknown={pendingUnknown}
+    {workspace && (pending || (!pendingReady && pendingTurn.checkFailed)) && <PendingTurnPanel pending={pending} storageUnchecked={!pendingReady} unknown={pendingTurn.unknown}
       disabled={disabled || !!operation} retryUnavailable={unavailable}
       onCheck={turn => void run('Checking persisted turn…', async () => { await reconcilePending(turn); })}
       onRetry={turn => void run('Reconciling exact saved request…', async () => { if (!await reconcilePending(turn)) { if (!connected) await connect(); await submitTurn(turn); } })}
@@ -604,9 +594,9 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         const result = await api<{ accepted: boolean; resolved?: boolean }>(`${path}/turns/${encodeURIComponent(turn.key)}/abandon`, json({}));
         if (result.accepted) { await reconcilePending(turn); return; }
         if (!result.resolved) throw new Error('Host could not resolve this request. It remains pending.');
-        await clearPendingTurn(turn); setPending(undefined); setPendingUnknown(false);
+        await pendingTurn.settle(turn);
       })}
-      onCheckStorage={() => void run('Checking pending storage…', async () => { const turn = await readPendingTurn(workspace.id); setPending(turn); setPendingReady(true); setPendingCheckFailed(false); })} />}
+      onCheckStorage={() => void run('Checking pending storage…', async () => { await pendingTurn.recheck(workspace.id); })} />}
     {(error || snapshot?.error) && <div className="error-banner" role="alert">{error && <p>{error}</p>}{snapshot?.error && snapshot.error !== error && <p>{snapshot.error}</p>}<p>Available edits, files and conversation are preserved. No failed turn is replayed automatically.</p>{workspace && <Button disabled={busy || disabled} onClick={() => void run('Loading saved chat…', async () => { if ((dirty || replyDirty) && !await modal.confirm({ title: 'Replace local editor changes?', content: 'Load the saved chat without merging your local edits or unsent ticket replies. Copy them first if needed. Tab-local attachments remain.', okText: 'Load saved editors', cancelText: 'Keep edits', okButtonProps: { danger: true } })) { setError(error); return; } load(await api<AgentWorkspaceSnapshot>(path), false); })}>Load saved editors…</Button>}</div>}
     {!workspace ? <div className="agent-conversation-empty">{operation ? <><h2>Opening chat</h2><p>Your saved conversation will appear here.</p></> : <><h2>Chat could not be loaded</h2><p>Retry loading the selected conversation.</p><Button disabled={disabled} onClick={() => { if (locked.current) return; locked.current = true; setError(''); setOperation('Loading chats…'); setLoadAttempt(current => current + 1); }}>Retry loading chat</Button></>}</div> : <div className="agent-workspace-columns agent-workspace-columns-discussion">
       <section className="agent-ticket-draft" aria-label="Persistent discussion">
