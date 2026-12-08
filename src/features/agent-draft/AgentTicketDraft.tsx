@@ -7,6 +7,7 @@ import type { UploadAttachments } from '../../lib/attachments';
 import MessageMarkdown from './MessageMarkdown';
 import ChatHistory from './ChatHistory';
 import ChatSettingsModal from './ChatSettingsModal';
+import InterruptedPublications from './InterruptedPublications';
 import RenameChatModal from './RenameChatModal';
 import PendingTurnPanel from './PendingTurnPanel';
 import TicketCreationModal, { type PublicationInspection } from './TicketCreationModal';
@@ -616,16 +617,9 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
         </div>
         {!clarifying && composer}
       </section>
-      {batchOperations.some(item => ['publishing', 'blocked'].includes(item.state) && !responseOperations.some(result => result.publicationId === item.publicationId)) && <details className="agent-safety-help"><summary>Interrupted saved publications</summary>
-        <p>Only previously accepted publications can resume. New tickets use the response action.</p>
-        {batchOperations.filter(item => ['publishing', 'blocked'].includes(item.state) && !responseOperations.some(result => result.publicationId === item.publicationId)).map(item => {
-          const inspection = inspections[item.publicationId];
-          return <section key={item.publicationId}><p>{item.tickets.map(ticket => ticket.id).join(', ')} · {item.state}{item.error ? ` · ${item.error}` : ''}</p>
-            <Button disabled={busy || disabled} onClick={() => inspectPublication(item.publicationId, 'Inspecting saved publication…')}>Inspect recovery</Button>
-            {inspection && <><p>{inspection.reasons.join(' ') || (inspection.safeToResume ? 'Safe to resume the saved publication.' : 'Manual reconciliation required.')}</p>{inspection.safeToResume && <Button disabled={busy || disabled} onClick={() => void run('Resuming saved publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(item.publicationId)}/recover`, json({ confirm: true })); const value = await api<AgentWorkspaceSnapshot>(path); setBatchOperations(value.batchOperations ?? []); })}>Resume same publication</Button>}</>}
-          </section>;
-        })}
-      </details>}
+      <InterruptedPublications batchOperations={batchOperations} responseOperations={responseOperations} inspections={inspections} disabled={busy || disabled}
+        onInspect={id => inspectPublication(id, 'Inspecting saved publication…')}
+        onResume={id => void run('Resuming saved publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(id)}/recover`, json({ confirm: true })); const value = await api<AgentWorkspaceSnapshot>(path); setBatchOperations(value.batchOperations ?? []); })} />
     </div>}
     </div>
   </section>;

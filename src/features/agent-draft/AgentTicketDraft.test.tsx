@@ -232,3 +232,26 @@ describe('ticket creation window', () => {
     expect(view.queryByRole('button', { name: 'Inspect recovery' }) === null).toBe(true);
   });
 });
+
+describe('interrupted saved publications', () => {
+  test('resumes a blocked publication only after inspection says it is safe', async () => {
+    const publication = {
+      confirmation: 'c', publicationId: 'p1', workspaceId: 'w1', reviewId: 'r', reviewVersion: 1, proposalSetId: null, sourcePlanRevisionId: null,
+      state: 'blocked' as const, mode: 'paused' as const, expires: 0, error: 'Disk full', tickets: [{ key: 'k', id: 'T-7', markdown: '', dependencies: [] }],
+    };
+    let recovered = false;
+    const { api, calls } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ batchOperations: recovered ? [{ ...publication, state: 'complete' }] : [publication] }),
+      [`GET ${root}/w1/batch-operations/p1/inspect`]: () => ({ confirmation: 'c', state: 'blocked', safeToResume: true, reasons: [] }),
+      [`POST ${root}/w1/batch-operations/p1/recover`]: () => { recovered = true; return {}; },
+    });
+    const view = renderDraft(api);
+    await view.findByText('T-7 · blocked · Disk full');
+    expect(view.queryByText('Resume same publication') === null).toBe(true);
+    fireEvent.click(view.getByText('Inspect recovery'));
+    fireEvent.click(await view.findByText('Resume same publication'));
+    await waitFor(() => expect(view.queryByText('Interrupted saved publications') === null).toBe(true));
+    expect(calls.filter(call => call.method === 'POST').map(call => call.path)).toEqual([`${root}/w1/batch-operations/p1/recover`]);
+   });
+});
