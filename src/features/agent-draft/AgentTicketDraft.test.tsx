@@ -87,6 +87,26 @@ describe('AgentTicketDraft', () => {
     await waitFor(() => expect(view.getByText('Here is a plan.')).toBeTruthy());
     expect(within(view.getByRole('navigation', { name: 'Saved conversations' })).getByText('Checkout plan')).toBeTruthy();
   });
+
+  test('renames a chat with the trimmed title and saved version', async () => {
+    const bodies: unknown[] = [];
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot(),
+      [`PATCH ${root}/w1`]: init => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return snapshot({ workspace: workspace({ title: 'Payments plan', version: 2 }) });
+      },
+    });
+    const view = renderDraft(api);
+    fireEvent.click(await view.findByRole('button', { name: 'Options for Checkout plan' }));
+    fireEvent.click(await view.findByText('Rename…'));
+    const input = await view.findByRole('textbox', { name: 'Chat title' });
+    fireEvent.change(input, { target: { value: '  Payments plan ' } });
+    fireEvent.click(view.getByRole('button', { name: 'Rename' }));
+    await waitFor(() => expect(view.getAllByText('Payments plan').length).toBeGreaterThan(0));
+    expect(bodies).toEqual([{ version: 1, title: 'Payments plan' }]);
+  });
 });
 
 function storedTurn(text = 'Plan checkout') {

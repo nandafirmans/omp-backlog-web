@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Drawer, Grid, Input, Modal, Popover, Tag, Tooltip } from 'antd';
 import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyIcon, GearIcon, PlusIcon, SidebarSimpleIcon, ArrowClockwiseIcon, TrashIcon, StopIcon, XIcon } from '@phosphor-icons/react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import type { AgentWorkspace, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseGenerationModels, ResponseOperation } from '../../../shared/agent-workspace-contracts';
 import type { DraftContext, DraftPreparation, DraftSnapshot } from '../../../shared/drafting-contracts';
 import type { UploadAttachments } from '../../lib/attachments';
 import MessageMarkdown from './MessageMarkdown';
 import ChatHistory from './ChatHistory';
+import ChatSettingsModal from './ChatSettingsModal';
+import RenameChatModal from './RenameChatModal';
 import PendingTurnPanel from './PendingTurnPanel';
 import TicketCreationModal, { type PublicationInspection } from './TicketCreationModal';
 import { asReadable, displayText, legacyExtractionPrefix } from './messageText';
@@ -44,7 +44,6 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
   const [replies, setReplies] = useState<Record<number, string>>({});
   const [title, setTitle] = useState('');
   const [renaming, setRenaming] = useState<AgentWorkspaceSummary | null>(null);
-  const [renameValue, setRenameValue] = useState('');
   const savedTitle = useRef('');
   const [showArchived, setShowArchived] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -408,10 +407,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     });
   }
 
-  function rename() {
-    const target = renaming;
-    const next = renameValue.trim();
-    if (!target || !next) return;
+  function rename(target: AgentWorkspaceSummary, next: string) {
     setRenaming(null);
     if (next === target.title) return;
     void run('Renaming chat…', async () => {
@@ -550,7 +546,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
   }
 
   const history = <ChatHistory workspaces={workspaces} currentId={workspace?.id} showArchived={showArchived} loading={!!operation} disabled={busy || disabled}
-    onOpen={openWorkspace} onRename={item => { setRenameValue(item.title); setRenaming(item); }} onArchive={archive} onRemove={remove}
+    onOpen={openWorkspace} onRename={setRenaming} onArchive={archive} onRemove={remove}
     onSettings={() => { setHistoryOpen(false); setSettingsOpen(true); }} />;
 
   return <section className={`agent-workspace${sidebarCollapsed && screens.md !== false ? ' agent-workspace-collapsed' : ''}`} aria-label="Persistent agent workspace">
@@ -569,23 +565,9 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
           </aside>}
     <div className="agent-chat-main">
     {screens.md === false && <div className="agent-workspace-toolbar"><Button onClick={() => setHistoryOpen(true)} aria-expanded={historyOpen}>Conversations</Button></div>}
-      <Modal title="Rename chat" open={!!renaming} onCancel={() => setRenaming(null)} onOk={rename} okText="Rename" okButtonProps={{ disabled: !renameValue.trim() || new Blob([renameValue.trim()]).size > 200 }} destroyOnHidden>
-        <Input aria-label="Chat title" value={renameValue} autoFocus onChange={event => setRenameValue(event.target.value)} onPressEnter={rename} />
-      </Modal>
-      <Modal title="Chat settings" open={settingsOpen} onCancel={() => setSettingsOpen(false)} footer={null} width={720} styles={{ body: { maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto' } }}>
-        <div className="agent-workspace-options">
-        <p className="muted">Discuss your project. Create tickets from an assistant response when ready; saved tickets stay held until you explicitly approve them for execution.</p>
-        <Checkbox checked={showArchived} onChange={event => setShowArchived(event.target.checked)}>Show archived</Checkbox>
-        <Button disabled={busy || disabled} onClick={() => void run("Refreshing chat list…", async () => { setWorkspaces(await api<AgentWorkspaceSummary[]>(root)); })}>Refresh chats</Button>
-        {workspace && (workspace.planRevisions.length > 0 || workspace.proposalSets.length > 0 || workspace.ticketMarkdown) && <details className="agent-safety-help"><summary>Saved historical records</summary>
-        <p className="muted">Read-only records. Create new tickets from a completed chat response.</p>
-        {workspace.planRevisions.map((revision, index) => <details key={revision.id}><summary>Plan revision {index + 1} · {new Date(revision.createdAt).toLocaleString()}</summary><Markdown remarkPlugins={[remarkGfm]} skipHtml>{revision.markdown}</Markdown></details>)}
-        {workspace.proposalSets.map(set => <details key={set.id}><summary>{set.payload.proposals.length} saved proposals · {new Date(set.createdAt).toLocaleString()}</summary>{set.payload.proposals.map(proposal => <details key={proposal.key}><summary>{proposal.title}</summary><pre>{proposal.description}</pre></details>)}</details>)}
-        {workspace.ticketMarkdown && <details><summary>Saved ticket text</summary><pre>{workspace.ticketMarkdown}</pre></details>}
-        </details>}
-        <details className="agent-safety-help"><summary>Process &amp; context limits</summary><p>Sending connects automatically. Leaving stops the owned child; saved discussion remains. No turn is replayed automatically. The process is capability-restricted, not an OS sandbox.</p><p>Only bounded recent text and plan context are supplied to new turns. Staged files live only in this tab until sent; reload requires reattaching their bytes.</p></details>
-        </div>
-      </Modal>
+      <RenameChatModal target={renaming} onCancel={() => setRenaming(null)} onRename={rename} />
+      <ChatSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} workspace={workspace} showArchived={showArchived} onShowArchivedChange={setShowArchived}
+        refreshDisabled={busy || disabled} onRefresh={() => void run("Refreshing chat list…", async () => { setWorkspaces(await api<AgentWorkspaceSummary[]>(root)); })} />
     {workspace && (pending || (!pendingReady && pendingTurn.checkFailed)) && <PendingTurnPanel pending={pending} storageUnchecked={!pendingReady} unknown={pendingTurn.unknown}
       disabled={disabled || !!operation} retryUnavailable={unavailable}
       onCheck={turn => void run('Checking persisted turn…', async () => { await reconcilePending(turn); })}
