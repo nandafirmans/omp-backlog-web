@@ -1,50 +1,20 @@
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Grid, Input, Modal, Segmented, Tooltip, Tree } from 'antd';
 import type { TreeDataNode } from 'antd';
-import { ArrowClockwiseIcon, ArrowLeftIcon, CheckCircleIcon, ColumnsIcon, FileCodeIcon, FileCssIcon, FileHtmlIcon, FileIcon, FileImageIcon, FileJsIcon, FileJsxIcon, FileLockIcon, FileMdIcon, FilePyIcon, FileRsIcon, FileSqlIcon, FileSvgIcon, FileTsIcon, FileTsxIcon, FileTxtIcon, FolderSimpleIcon, GitCommitIcon, ListBulletsIcon, RobotIcon, RowsIcon, TrashIcon, TreeStructureIcon, WarningCircleIcon } from '@phosphor-icons/react';
-import type { Icon } from '@phosphor-icons/react';
+import { ArrowClockwiseIcon, ArrowLeftIcon, CheckCircleIcon, ColumnsIcon, FolderSimpleIcon, GitCommitIcon, ListBulletsIcon, RobotIcon, RowsIcon, TrashIcon, TreeStructureIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { useBlocker, useLinkClickHandler, useNavigate } from 'react-router';
 import type { Repo, WorkspaceReview } from '../../../shared/contracts';
 import { jsonRequest, type RequestApi } from '../../lib/http';
 import { reconcileWorkspace } from '../../lib/api';
 import WorkspaceDiff from './WorkspaceDiff';
+import FileLabel, { statusLabel } from './FileLabel';
+import CommitReceipt, { type Receipt } from './CommitReceipt';
 import { fileTree } from './fileTree';
 import type { FileTreeNode } from './fileTree';
 import { errorMessage } from '../../../shared/errors';
 
 interface Props { repo: Repo; api: RequestApi; disabled: boolean; onCommitted: () => Promise<void> }
 const json = (body: unknown) => jsonRequest('POST', body);
-const fileIcons: Record<string, Icon> = {
-  ts: FileTsIcon, mts: FileTsIcon, cts: FileTsIcon, tsx: FileTsxIcon, js: FileJsIcon, mjs: FileJsIcon, cjs: FileJsIcon, jsx: FileJsxIcon,
-  css: FileCssIcon, scss: FileCssIcon, html: FileHtmlIcon, md: FileMdIcon, mdx: FileMdIcon, py: FilePyIcon, rs: FileRsIcon, sql: FileSqlIcon,
-  svg: FileSvgIcon, png: FileImageIcon, jpg: FileImageIcon, jpeg: FileImageIcon, gif: FileImageIcon, webp: FileImageIcon, txt: FileTxtIcon,
-  json: FileCodeIcon, yaml: FileCodeIcon, yml: FileCodeIcon, toml: FileCodeIcon, lock: FileLockIcon,
-};
-function fileIcon(name: string): Icon {
-  if (/^(package-lock\.json|bun\.lockb?|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock)$/.test(name)) return FileLockIcon;
-  return fileIcons[name.slice(name.lastIndexOf('.') + 1).toLowerCase()] ?? FileIcon;
-}
-/** Git porcelain v1 XY code (renames disabled server-side) as a short label. */
-function statusLabel(code: string): { text: string; tone: string } {
-  if (code === '??') return { text: 'New', tone: 'added' };
-  if (code.includes('U') || code === 'AA' || code === 'DD') return { text: 'Conflict', tone: 'deleted' };
-  if (code.includes('D')) return { text: 'Deleted', tone: 'deleted' };
-  if (code.includes('A')) return { text: 'Added', tone: 'added' };
-  return { text: 'Modified', tone: 'modified' };
-}
-type ReviewFile = WorkspaceReview['files'][number];
-
-function FileLabel({ file, showFolder }: { file: ReviewFile; showFolder: boolean }) {
-  const slash = file.path.lastIndexOf('/');
-  const name = file.path.slice(slash + 1);
-  const status = statusLabel(file.status);
-  return <>
-    {createElement(fileIcon(name), { className: 'workspace-review-file-icon', size: 18, 'aria-hidden': true })}
-    <span className="workspace-review-path"><span className="workspace-review-name">{name}</span>{showFolder && slash > 0 && <span className="workspace-review-dir">{file.path.slice(0, slash)}</span>}</span>
-    <span className={`workspace-review-status status-${status.tone}`} title={`Git status ${file.status}`}>{file.blocked && <WarningCircleIcon size={16} aria-label="Terminal review required" />}{status.text}</span>
-  </>;
-}
-
 /** Operator Review & commit page: select reviewed working-tree files and create one confirmed local commit. */
 export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Props) {
   const boardPath = `/projects/${encodeURIComponent(repo.id)}`;
@@ -60,7 +30,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
   const [selected, setSelected] = useState<string[]>([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [receipt, setReceipt] = useState<{ kind: 'commit'; commit: string; subject: string; files: number } | { kind: 'discard'; backup: string; files: number }>();
+  const [receipt, setReceipt] = useState<Receipt>();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -221,23 +191,7 @@ export default function WorkspaceCommit({ repo, api, disabled, onCommitted }: Pr
     </details>}
 
     {error && <div className="error-banner" role="alert">{error}</div>}
-    {receipt && <section className="panel workspace-review-done" role="status" aria-labelledby="workspace-review-done-title">
-      <CheckCircleIcon size={28} weight="fill" aria-hidden="true" />
-      <div>
-        {receipt.kind === 'commit' ? <>
-          <h2 id="workspace-review-done-title">Commit created</h2>
-          <p className="workspace-review-done-commit"><code title={receipt.commit}>{receipt.commit.slice(0, 12)}</code> {receipt.subject}</p>
-          <p className="muted">{receipt.files} {receipt.files === 1 ? 'file' : 'files'} committed locally. Nothing was pushed.</p>
-        </> : <>
-          <h2 id="workspace-review-done-title">Changes discarded</h2>
-          <p>{receipt.files} {receipt.files === 1 ? 'file' : 'files'} returned to the last commit. Backup: <code>{receipt.backup}</code></p>
-          <p className="muted">Copy files back from the backup folder if you need them.</p>
-        </>}
-        {rechecking || busy
-          ? <p className="muted">Rechecking workspace…</p>
-          : <><p>Automatic recheck did not release the gate. New starts stay blocked until a recheck finds Git clean; eligible tickets then start under existing permissions.</p>{recheckActions}</>}
-      </div>
-    </section>}
+    {receipt && <CommitReceipt receipt={receipt} rechecking={rechecking || busy} recheckActions={recheckActions} />}
     {(busy || loading) && <p className="muted" role="status">{loading ? 'Loading changes…' : 'Working…'}</p>}
     {!handoffId && !receipt && <div className="panel empty-state"><h2>No workspace review pending</h2><p>This project has no blocked workspace handoff to commit.</p></div>}
     {handoffId && disabled && !receipt && <p className="warning-text" role="status">A run in this project is active. Review &amp; commit is unavailable until it stops.</p>}
