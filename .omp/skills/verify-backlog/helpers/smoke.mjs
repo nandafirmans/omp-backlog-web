@@ -184,7 +184,7 @@ try {
     await page.goto(origin);
     await page.getByRole('button', { name: 'Allow new starts', exact: true }).click();
     await page.goto(projectUrl);
-    await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'New starts blocked', exact: true }).waitFor();
     assert.equal((await state()).runs.length, 0);
     await page.goto(origin);
     await page.getByRole('button', { name: 'Pause all new starts', exact: true }).click();
@@ -206,7 +206,7 @@ try {
       await page.getByRole('heading', { name: 'Review & commit', exact: true }).waitFor();
       await page.getByRole('link', { name: 'Back to board', exact: true }).click();
       await discard.getByRole('button', { name: 'Discard draft', exact: true }).click();
-      await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'New starts blocked', exact: true }).waitFor();
     };
     for (const theme of ['dark', 'light']) {
       await page.evaluate(theme => localStorage.setItem('omp-color-mode', theme), theme);
@@ -262,7 +262,7 @@ try {
     await page.getByRole('button', { name: 'Review commit', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm commit', exact: true }).click();
     // A clean recheck releases only this gate and returns to the board.
-    await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor({ state: 'hidden' });
+    await page.getByRole('heading', { name: 'New starts blocked', exact: true }).waitFor({ state: 'hidden' });
     await page.reload();
     assert.equal(Boolean((await state()).repos[0].handoff), false);
     assert.equal((await state()).settings.paused, true);
@@ -363,7 +363,7 @@ try {
       if (handoffFixture) {
         receipt.stage = `operator reconciliation after ${via}`;
         await page.goto(projectUrl);
-        await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'New starts blocked', exact: true }).waitFor();
         const gate = (await state()).repos[0].handoff;
         assert.equal(gate.runId, completed.id);
         assert(gate.files.includes('proof.txt'));
@@ -384,10 +384,10 @@ try {
         // Simulated operator reconciliation: preserve synthetic work outside owned repo; never commit/reset/stash.
         await rename(join(repository, 'proof.txt'), join(scratch, `operator-preserved-${completed.id}.txt`));
         await page.reload();
-        await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'New starts blocked', exact: true }).waitFor();
         recheck = await openRecheck();
         await recheck.getByRole('button', { name: 'Recheck workspace', exact: true }).click();
-        await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor({ state: 'hidden' });
+        await page.getByRole('heading', { name: 'New starts blocked', exact: true }).waitFor({ state: 'hidden' });
         const reconciled = await state();
         assert.equal(reconciled.repos[0].handoff, undefined);
         assert.equal(reconciled.settings.paused, true);
