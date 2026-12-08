@@ -6,9 +6,9 @@ Starter map, not exhaustive coverage. Run only affected journeys; full maintenan
 | --- | --- | --- |
 | Owner and session | [access.md](access.md) | Terminal setup, browser login, unauthenticated API rejection |
 | Projects and settings | [projects.md](projects.md) | Global pause, isolated root, picker registration, paused project |
-| Operator commit | [projects.md](projects.md) | Explicitly authorized `--commit-fixture`: selected local commits and separate Recheck; disposable repositories only |
+| Operator commit | [projects.md](projects.md) | Explicitly authorized `--commit-fixture`: Review & commit page, selected local commits, automatic recheck; disposable repositories only. Rewritten for the page flow 2026-12-08, not yet re-driven |
 | Requirements and approval | [tickets.md](tickets.md) | Markdown create/save, approve, edit invalidation, reload, on-disk bytes |
-| Agent-assisted creation | [tickets.md](tickets.md#optional-agent-assisted-creation) | Separate manual isolated live-drafting/protocol-child smoke; not covered by starter helper |
+| Agent-assisted creation | [tickets.md](tickets.md#optional-agent-assisted-creation) | Chat-first Create tickets from a response; manual isolated browser/protocol-child checks; not covered by starter helper |
 | Run and human review | [runs.md](runs.md) | `--review-fixture`: receipts/download, canceled/confirmed feedback through panel, Actions, drag; not live provider |
 
 ## Commissioning receipts
@@ -30,3 +30,4 @@ Phase 5 backend/native OMP commissioning passed on 2026-11-05. Human-reviewed li
 
 Engineering-mode prerequisite verification passed on 2026-11-06: 64 focused protocol/API tests; 5 installed-OMP discovery/isolation tests; 6 live-provider tests covering paired Standard/pstack Human/Autonomous completion, Standard with extensions disabled and mixed-mode concurrent repositories. A later overlapping 3-test recovery check covered retained playbook context. Changed-code ESLint and strict TypeScript passed. Actual-React/synthetic-API Dark/Light desktop/mobile checks are separate from backend/provider proof. See [engineering-mode journeys](runs.md#engineering-mode-selection) and [observed token totals, proof paths and remaining limits](../../../../docs/current-agent-workflow.md#engineering-mode-verification-november-6-2026). No general Phase 7 blocker-repair engine or exhaustive map coverage is claimed.
 
+Map reconciliation on 2026-12-08 (source-only, no helper run: Playwright not installed): starter selectors renamed (Add project, Register directory); `--commit-fixture` rewritten from the retired modal to the Review & commit page with automatic recheck; agent-assisted creation map moved to the chat-first journey; deleted `server/assisted-creation.test.ts` reference replaced. The helper changes are syntax- and lint-checked only and need a re-drive before any pass claim.

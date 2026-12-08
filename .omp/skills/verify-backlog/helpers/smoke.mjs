@@ -126,11 +126,11 @@ try {
   await page.getByText('Settings saved. Existing runs are not restarted.', { exact: true }).waitFor();
   await page.getByRole('link', { name: 'OMP Backlog projects', exact: true }).click();
   receipt.stage = 'folder picker';
-  await page.getByRole('link', { name: 'Add project +', exact: true }).click();
+  await page.getByRole('link', { name: 'Add project', exact: true }).click();
   await page.getByRole('button', { name: 'workspace', exact: true }).click();
   await page.getByRole('button', { name: 'repository', exact: true }).click();
   receipt.stage = 'register isolated directory';
-  await page.getByRole('button', { name: 'Register this directory', exact: true }).click();
+  await page.getByRole('button', { name: 'Register directory', exact: true }).click();
   await page.getByRole('heading', { name: 'repository', exact: true }).waitFor();
   const registered = await state();
   assert.equal(registered.repos.length, 1);
@@ -190,10 +190,23 @@ try {
     await page.getByRole('button', { name: 'Pause all new starts', exact: true }).click();
     await page.goto(projectUrl);
     const gateId = (await state()).repos[0].handoff.id;
-    const dialog = () => page.getByRole('dialog', { name: 'Review workspace changes', exact: true });
+    // Review & commit is a page; the List view exposes one "Include <path> in commit" checkbox per file.
+    const include = path => page.getByRole('checkbox', { name: `Include ${path} in commit`, exact: true });
     const openReview = async () => {
-      await page.getByRole('button', { name: 'Review & commit', exact: true }).click();
-      await dialog().getByRole('checkbox').first().waitFor();
+      await page.getByRole('link', { name: 'Review & commit', exact: true }).click();
+      await page.getByRole('heading', { name: 'Review & commit', exact: true }).waitFor();
+      await page.getByLabel('List', { exact: true }).click();
+      await include('starter.txt').waitFor();
+    };
+    const leaveDiscardingDraft = async () => {
+      await page.getByRole('link', { name: 'Back to board', exact: true }).click();
+      const discard = page.getByRole('dialog', { name: 'Discard commit draft?', exact: true });
+      await discard.getByRole('button', { name: 'Keep reviewing', exact: true }).click();
+      await discard.waitFor({ state: 'hidden' });
+      await page.getByRole('heading', { name: 'Review & commit', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Back to board', exact: true }).click();
+      await discard.getByRole('button', { name: 'Discard draft', exact: true }).click();
+      await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor();
     };
     for (const theme of ['dark', 'light']) {
       await page.evaluate(theme => localStorage.setItem('omp-color-mode', theme), theme);
@@ -202,65 +215,60 @@ try {
         receipt.stage = `operator commit review ${theme} ${width}`;
         await page.setViewportSize({ width, height: 1000 });
         await openReview();
-        assert.equal(await dialog().getByRole('button', { name: 'Review commit', exact: true }).isDisabled(), true);
-        await dialog().getByRole('checkbox', { name: /starter\.txt/ }).focus();
+        assert.equal(await page.getByRole('button', { name: 'Review commit', exact: true }).isDisabled(), true);
+        await include('starter.txt').focus();
         await page.keyboard.press('Space');
-        await dialog().getByLabel('Commit message', { exact: true }).fill('chore: browser starter');
-        await dialog().getByRole('button', { name: 'Review commit', exact: true }).click();
-        await dialog().getByRole('button', { name: 'Back to review', exact: true }).click();
-        assert.equal(await dialog().getByRole('checkbox', { name: /starter\.txt/ }).isChecked(), true);
+        await page.getByLabel('Commit message', { exact: true }).fill('chore: browser starter');
+        await page.getByRole('button', { name: 'Review commit', exact: true }).click();
+        await page.getByRole('heading', { name: 'Commit 1 file?', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Back', exact: true }).click();
+        assert.equal(await include('starter.txt').isChecked(), true);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        assert.equal(await dialog().locator('.ant-modal-body').evaluate(body => body.scrollWidth <= body.clientWidth), true);
         await page.screenshot({ path: join(proof, `commit-${theme}-${width}.png`), fullPage: true });
-        await dialog().getByRole('button', { name: 'Close', exact: true }).click();
-        const discard = page.getByRole('dialog', { name: 'Discard commit draft?', exact: true });
-        await discard.getByRole('button', { name: 'Keep reviewing', exact: true }).click();
-        await discard.waitFor({ state: 'hidden' });
-        await dialog().getByRole('button', { name: 'Close', exact: true }).click();
-        await discard.getByRole('button', { name: 'Discard draft', exact: true }).click();
-        await dialog().waitFor({ state: 'hidden' });
+        await leaveDiscardingDraft();
       }
     }
     assert.equal(execFileSync('git', ['-C', repository, 'ls-files'], { encoding: 'utf8' }), '');
-    check('projects', 'Dark/Light desktop/mobile → keyboard select → confirm/back → canceled close → discard draft', 'Controls reachable; no horizontal page overflow; no staged changes or commit from cancellation');
+    check('projects', 'Dark/Light desktop/mobile → keyboard select → confirm/back → canceled leave → discard draft', 'Controls reachable; no horizontal page overflow; no staged changes or commit from cancellation');
     receipt.stage = 'reject changed content after browser review';
     await openReview();
-    await dialog().getByRole('checkbox', { name: /starter\.txt/ }).check();
-    await dialog().getByLabel('Commit message', { exact: true }).fill('chore: browser starter');
-    await dialog().getByRole('button', { name: 'Review commit', exact: true }).click();
+    await include('starter.txt').check();
+    await page.getByLabel('Commit message', { exact: true }).fill('chore: browser starter');
+    await page.getByRole('button', { name: 'Review commit', exact: true }).click();
     await writeFile(join(repository, 'starter.txt'), 'changed after review\n', { mode: 0o600 });
-    await dialog().getByRole('button', { name: 'Confirm commit', exact: true }).click();
-    await dialog().getByRole('alert').waitFor();
+    await page.getByRole('button', { name: 'Confirm commit', exact: true }).click();
+    await page.locator('.error-banner[role="alert"]').waitFor();
     assert.equal(execFileSync('git', ['-C', repository, 'ls-files'], { encoding: 'utf8' }), '');
-    await dialog().getByRole('button', { name: 'Reload changes', exact: true }).click();
-    await dialog().getByRole('checkbox', { name: /starter\.txt/ }).check();
-    await dialog().getByLabel('Commit message', { exact: true }).fill('chore: browser starter');
-    await dialog().getByRole('button', { name: 'Review commit', exact: true }).click();
-    await dialog().getByRole('button', { name: 'Confirm commit', exact: true }).click();
-    await dialog().getByRole('status').filter({ hasText: 'Created commit' }).waitFor();
+    // A refused commit drops the stale review; reload before selecting again.
+    await page.getByRole('button', { name: 'Reload changes', exact: true }).click();
+    await include('starter.txt').check();
+    await page.getByLabel('Commit message', { exact: true }).fill('chore: browser starter');
+    await page.getByRole('button', { name: 'Review commit', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm commit', exact: true }).click();
+    await page.getByRole('heading', { name: 'Commit created', exact: true }).waitFor();
+    // keep.txt is still dirty, so the automatic recheck must keep the gate.
+    await page.getByText(/Automatic recheck did not release the gate/).waitFor();
     assert.equal(execFileSync('git', ['-C', repository, 'show', 'HEAD:starter.txt'], { encoding: 'utf8' }), 'changed after review\n');
     assert.equal(execFileSync('git', ['-C', repository, 'ls-tree', '--name-only', 'HEAD'], { encoding: 'utf8' }), 'starter.txt\n');
     assert.equal(await readFile(join(repository, 'keep.txt'), 'utf8'), 'preserve this file\n');
     assert.equal((await state()).repos[0].handoff.id, gateId);
     assert.equal((await state()).runs.length, 0);
-    await dialog().getByRole('button', { name: 'Close', exact: true }).click();
-    receipt.stage = 'commit remaining file then explicitly recheck';
-    await openReview();
-    await dialog().getByRole('checkbox', { name: /keep\.txt/ }).check();
-    await dialog().getByLabel('Commit message', { exact: true }).fill('chore: retain remaining fixture');
-    await dialog().getByRole('button', { name: 'Review commit', exact: true }).click();
-    await dialog().getByRole('button', { name: 'Confirm commit', exact: true }).click();
-    await dialog().getByRole('status').filter({ hasText: 'Created commit' }).waitFor();
-    await dialog().getByRole('button', { name: 'Close', exact: true }).click();
-    await page.reload();
-    assert.equal((await state()).repos[0].handoff.id, gateId);
-    await page.getByRole('button', { name: 'Recheck workspace', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Recheck reconciled workspace?', exact: true }).getByRole('button', { name: 'Recheck workspace', exact: true }).click();
+    receipt.stage = 'commit remaining file; automatic recheck releases the gate';
+    await page.goto(projectUrl);
+    await page.getByRole('link', { name: 'Review & commit', exact: true }).click();
+    await page.getByLabel('List', { exact: true }).click();
+    await include('keep.txt').check();
+    await page.getByLabel('Commit message', { exact: true }).fill('chore: retain remaining fixture');
+    await page.getByRole('button', { name: 'Review commit', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm commit', exact: true }).click();
+    // A clean recheck releases only this gate and returns to the board.
     await page.getByRole('heading', { name: 'Operator reconciliation required', exact: true }).waitFor({ state: 'hidden' });
+    await page.reload();
+    assert.equal(Boolean((await state()).repos[0].handoff), false);
     assert.equal((await state()).settings.paused, true);
     assert.equal((await state()).runs.length, 0);
     assert.equal(execFileSync('git', ['-C', repository, 'status', '--porcelain'], { encoding: 'utf8' }), '');
-    check('projects', 'Stale rejection → explicit selected commit → remaining-file commit → reload → separate clean Recheck', 'Only reviewed selections committed; unselected work preserved; gate persisted until recheck; global pause retained; zero ticket runs');
+    check('projects', 'Stale rejection → selected commit with gate kept → remaining-file commit → automatic clean recheck', 'Only reviewed selections committed; unselected work preserved; gate persisted while dirty and released only when clean; global pause retained; zero ticket runs');
   }
   if (reviewFixture) {
     receipt.stage = 'configure protocol fixture';
