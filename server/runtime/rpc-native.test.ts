@@ -255,19 +255,32 @@ nativeTest('native_rpc_synthetic_provider: installed router, host bridge, contro
   }
 }, 120_000);
 
-nativeTest('native_imported_journal: cumulative stats retain discarded-turn 146 with active sensitivity control', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'omp-native-accounting-'));
-  let rpc: RpcProcess | undefined;
-  let requests = 0;
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
-    requests++;
-    return new Response('No inference authorized for imported-journal accounting', { status: 403 });
-  } });
-  try {
-    const origin = `http://127.0.0.1:${server.port}`;
-    for (const offBranch of [false, true]) {
-      const directory = join(root, offBranch ? 'discarded' : 'active-control');
-      const profile = await privateProfile(directory, origin, false);
+// Newer OMP versions probe the configured endpoint on resume. Deny every
+// request and allow only the observed read-only discovery probes.
+const journalDiscoveryPaths: Record<string, true> = {
+  '/v1/models': true,
+  '/': true,
+  '/.well-known/serviceinfo': true,
+  '/live': true,
+  '/v1/cluster/auth': true,
+  '/v1/system/info': true,
+  '/version': true,
+};
+
+for (const offBranch of [false, true]) {
+  const scenario = offBranch ? 'off-branch' : 'active control';
+  nativeTest(`native_imported_journal: cumulative stats retain discarded-turn 146 (${scenario})`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'omp-native-accounting-'));
+    let rpc: RpcProcess | undefined;
+    const unexpectedRequests: string[] = [];
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (request.method !== 'GET' || !Object.hasOwn(journalDiscoveryPaths, pathname)) unexpectedRequests.push(`${request.method} ${pathname}`);
+      return new Response('No inference authorized for imported-journal accounting', { status: 403 });
+    } });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const profile = await privateProfile(root, origin, false);
       const timestamp = '2026-01-01T00:00:00.000Z';
       const sessionId = crypto.randomUUID();
       const usage = { input: 101, output: 17, cacheRead: 23, cacheWrite: 5, totalTokens: 146,
@@ -282,7 +295,7 @@ nativeTest('native_imported_journal: cumulative stats retain discarded-turn 146 
         { type: 'branch_summary', id: 'branch', parentId: offBranch ? 'user' : 'usage', timestamp, fromId: 'user',
           summary: '', details: { kind: 'discarded-entry-branch', discardedEntryId: 'removed-assistant' } },
       ];
-      const sessionFile = join(directory, 'synthetic.jsonl');
+      const sessionFile = join(root, 'synthetic.jsonl');
       await writeFile(sessionFile, entries.map(entry => JSON.stringify(entry)).join('\n') + '\n', { mode: 0o600 });
       const failures: string[] = [];
       const activity: Frame[] = [];
@@ -298,18 +311,32 @@ nativeTest('native_imported_journal: cumulative stats retain discarded-turn 146 
       assert.deepEqual(state.dumpTools, []);
       const journal = await rpc.command('get_entries');
       assert(Array.isArray(journal.entries));
-      const retained = journal.entries.map(object).find(entry => entry.id === 'usage');
+      const journalEntries = journal.entries.map(object);
+      const retained = journalEntries.find(entry => entry.id === 'usage');
       assert(retained, 'Native loader must retain the usage entry, not silently drop malformed fixture data');
       assert.equal(retained.purpose, 'discarded-turn');
       assert.deepEqual(retained.usage, usage);
       if (offBranch) assert.equal(retained.activeLeafId, 'user');
-      assert.equal(journal.leafId, 'branch');
+      const branch = journalEntries.findIndex(entry => entry.id === 'branch');
+      assert.notEqual(branch, -1);
+      assert.equal(journalEntries[branch]!.parentId, offBranch ? 'user' : 'usage');
+      const startupEntries = journalEntries.slice(branch + 1);
+      if (startupEntries.length) {
+        assert.equal(startupEntries.length, 1);
+        const activation = startupEntries[0]!;
+        assert.equal(activation.type, 'custom');
+        assert.equal(activation.customType, 'session_activation');
+        assert.equal(activation.parentId, 'branch');
+        assert(typeof activation.id === 'string' && activation.id && activation.id !== 'branch');
+      }
+      assert.equal(journal.leafId, startupEntries[0]?.id ?? 'branch');
+      const startupIds = startupEntries.map(entry => entry.id);
       const afterUser = await rpc.command('get_entries', { since: 'user' });
-      assert.deepEqual((afterUser.entries as unknown[]).map(value => object(value).id), ['usage', 'branch']);
+      assert.deepEqual((afterUser.entries as unknown[]).map(value => object(value).id), ['usage', 'branch', ...startupIds]);
       assert.deepEqual(await rpc.command('get_entries', { since: 'user' }), afterUser, 'Cursor replay must return the same durable records');
       const afterUsage = await rpc.command('get_entries', { since: 'usage' });
-      assert.deepEqual((afterUsage.entries as unknown[]).map(value => object(value).id), ['branch']);
-      assert.deepEqual((await rpc.command('get_entries', { since: 'branch' })).entries, []);
+      assert.deepEqual((afterUsage.entries as unknown[]).map(value => object(value).id), ['branch', ...startupIds]);
+      assert.deepEqual((await rpc.command('get_entries', { since: 'branch' })).entries, startupEntries);
       await assert.rejects(rpc.command('get_entries', { since: 'unknown-accounting-cursor' }), /Unknown entries cursor/);
       assert.deepEqual(await rpc.command('get_entries'), journal, 'Rejected cursor must not mutate the journal');
       const messages = await rpc.command('get_messages');
@@ -319,16 +346,16 @@ nativeTest('native_imported_journal: cumulative stats retain discarded-turn 146 
       const finalStats = await rpc.finalSessionStats();
       await stopped(rpc);
       rpc = undefined;
-      assert.equal(requests, 0);
+      assert.deepEqual(unexpectedRequests, [], 'Only read-only loopback discovery may occur on resume');
       assert.deepEqual(activity, []);
       assert.deepEqual(failures, []);
       assert.deepEqual(finalStats.tokens, stats.tokens);
       assert.deepEqual(stats.tokens, { input: 101, output: 17, reasoning: 0, cacheRead: 23, cacheWrite: 5, total: 146 },
         offBranch ? 'Compatibility blocker: cumulative native RPC stats must include off-branch discarded-turn usage (146); zero is not acceptable'
           : 'Active sensitivity control must prove the same 146-token model_usage payload is parsed and counted');
+    } finally {
+      try { await rpc?.shutdown(); }
+      finally { await server.stop(true); await rm(root, { recursive: true, force: true }); }
     }
-  } finally {
-    try { await rpc?.shutdown(); }
-    finally { await server.stop(true); await rm(root, { recursive: true, force: true }); }
-  }
-}, 120_000);
+  }, 120_000);
+}

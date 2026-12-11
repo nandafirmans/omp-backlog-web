@@ -456,6 +456,8 @@ Host correction run `676f8b40-c38e-44ae-af9b-e9eba4474645` retained author sessi
 
 The known accounting regression remains unresolved: identical known usage totals 146 tokens on the active branch but zero as off-branch discarded-turn usage, including the final RPC sample. It is not a passing accounting test or a release-specific regression. Reported caps are best-effort controls, not guaranteed lifetime token or billing limits.
 
+OMP 19.5.0 recheck (2026-12-11): the unchanged focused native test stopped at its journal-leaf assertion because OMP appended a `session_activation` entry on resume. A separate isolated probe observed both imported journals and reproduced **146 active-branch tokens vs. 0 off-branch tokens**, including the final RPC samples. The loopback endpoint denied all startup discovery requests; no inference ran. The stock test remains failing and was not weakened. Private logs: `~/.local/share/omp-backlog-verification/2026-12-11-123f058/native-accounting.log` and `native-accounting-probe.log`.
+
 Phase 7.3 found that sampled maxima/latest statistics and `get_entries` cannot establish complete consumption: skill-description compression lacks durable token receipts, discarded assistant replacements change IDs, and child observability is not an exhaustive durable ledger. No partial ledger was added. Recovery retains the original session, mode, deadline and reported accounting; compatibility admission does not repair this limitation.
 
 
