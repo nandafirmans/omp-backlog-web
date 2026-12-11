@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Tabs, Tag, Tooltip } from 'antd';
-import { ChatCircleDotsIcon, FolderIcon, GaugeIcon, InfoIcon, ListChecksIcon, SealCheckIcon, ShieldCheckIcon, TerminalWindowIcon, TimerIcon, XIcon } from '@phosphor-icons/react';
+import { ChatCircleDotsIcon, FolderIcon, GaugeIcon, InfoIcon, ListChecksIcon, TerminalWindowIcon, TimerIcon, XIcon } from '@phosphor-icons/react';
 import { Link } from 'react-router';
 import type { Repo, Run, RunSummary, Ticket } from '../../../shared/contracts';
 import RunControls from './RunControls';
@@ -10,6 +10,7 @@ import RunTranscript from './RunTranscript';
 import RunUsage from './RunUsage';
 import BudgetRetry, { budgetExhausted } from './BudgetRetry';
 import LifecycleProgress from './LifecycleProgress';
+import RunEvidence from './RunEvidence';
 import { lifecycleLabels, lifecycleOwnsCompletion } from '../../lib/lifecyclePresentation';
 import { errorMessage } from '../../../shared/errors';
 import { runsApi } from '../../lib/api';
@@ -92,13 +93,7 @@ export default function RunPanel({ run, ticket, repo, api, execute, busy, onClos
       { key: 'transcript', label: <span className="icon-heading"><TerminalWindowIcon size={16} aria-hidden="true" />Transcript</span>, forceRender: true, children: <>{outputError && <p className="error-banner" role="alert">{outputError}</p>}{output ? <RunTranscript key={run.id} run={{ ...run, ...output }} /> : !outputError && <p className="run-transcript-empty" role="status">Loading run output…</p>}</> },
       { key: 'evidence', label: <span className="icon-heading"><ListChecksIcon size={16} aria-hidden="true" />Evidence ({run.evidence.length + (run.verification?.length ?? 0) + (run.lifecycle?.verification.length ?? 0) + (run.lifecycle?.reviews.length ?? 0)})</span>, forceRender: true, children: <div className="run-evidence">
         <LifecycleProgress run={run} />
-        <section className="detail-section"><h3><SealCheckIcon size={16} aria-hidden="true" />Acceptance evidence<Tooltip title="Agent claims, not independent verification. Review every criterion before accepting this revision."><Button type="text" size="small" aria-label="About acceptance evidence" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3>
-          {ticket && !old && ticket.criteria.length > 0 && <details className="run-record"><summary>Requirements · {ticket.criteria.length} criteria</summary><ol className="criteria-list">{ticket.criteria.map((criterion, i) => <li key={`${i}-${criterion}`}>{criterion}</li>)}</ol></details>}
-          {run.evidence.length ? <div className="run-records">{run.evidence.map((item, i) => <details className="run-record" key={i}><summary><span className="run-record-index">{i + 1}.</span> {item.split('\n').find(line => line.trim()) || 'Recorded evidence'}</summary><p className="run-record-body evidence-prose">{item}</p></details>)}</div> : <p className="muted">No agent evidence recorded.</p>}
-        </section>
-        <section className="detail-section"><h3><ShieldCheckIcon size={16} aria-hidden="true" />Verification receipts<Tooltip title="Outcomes, commands and recipes are agent-reported. The host records receipt time and artifact hash, not whether a check ran or is correct."><Button type="text" size="small" aria-label="About verification receipts" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3>
-          {run.verification?.length ? <div className="run-records">{run.verification.map(receipt => <details className="run-record" key={receipt.id}><summary ref={receipt.id === firstUnresolved?.id ? unresolvedSummary : undefined}><Tag className={`run-outcome run-outcome-${receipt.outcome}`}>{receipt.outcome.replaceAll('_', ' ')}</Tag> {receipt.criterion}</summary><div className="run-record-body"><p>{receipt.feature} → {receipt.entryPoint}</p><pre tabIndex={0}>{receipt.method}{'\n'}{receipt.details}</pre><p>Recipe (reported): {receipt.recipe}</p><small>Run {receipt.runId} · revision {receipt.revision} · recorded {new Date(receipt.recorded).toLocaleString()}</small>{receipt.artifact && <p><a href={`/api/runs/${encode(run.id)}/proof/${encode(receipt.artifact.id)}`} download>{receipt.artifact.name}</a> · {receipt.artifact.size} bytes · SHA-256 <code>{receipt.artifact.sha256}</code></p>}</div></details>)}</div> : <p className="muted">No structured receipts. Legacy text evidence is unverified.</p>}
-        </section>
+        <RunEvidence run={run} criteria={!old ? ticket?.criteria : undefined} firstUnresolvedRef={unresolvedSummary} />
       </div> },
       { key: 'files', label: <span className="icon-heading"><FolderIcon size={16} aria-hidden="true" />Files</span>, children: <section className="detail-section"><h3><FolderIcon size={16} aria-hidden="true" />Changed files<Tooltip title="Recorded workspace changes, not an acceptance decision."><Button type="text" size="small" aria-label="About changed files" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3><pre className="transcript" tabIndex={0}>{run.changedFiles || (repo?.git ? 'No changed-file summary recorded.' : 'Git change tracking unavailable for this workspace.')}</pre></section> },
       { key: 'runtime', label: <span className="icon-heading"><GaugeIcon size={16} aria-hidden="true" />Usage</span>, children: <>

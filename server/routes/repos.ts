@@ -3,7 +3,7 @@ import { HttpError, json } from '../http/http';
 import { completions } from '../tickets/completions';
 import { inspectWorkspaceHandoff } from '../runtime/index';
 import { handleAgentWorkspaceRequest } from '../drafting/agent-workspaces';
-import { commitWorkspace, discardWorkspace, draftCommitMessage, reviewWorkspace, workspaceOperation } from '../workspace/workspace-commit';
+import { commitWorkspace, discardWorkspace, draftCommitMessage, previewWorkspace, reviewWorkspace, workspaceOperation } from '../workspace/workspace-commit';
 import { checkSuggestions, saveCompletionPolicy, trialCheck } from '../autonomy/autonomy-policy';
 import { assertWorkspaceIdentity, claimedWorkspaceConflict } from '../workspace/workspace-identity';
 import type { RouteContext } from './context';
@@ -40,13 +40,15 @@ export async function repoRoutes(ctx: RouteContext): Promise<Response | undefine
       // No workspace lock: generation only reads the saved review and may take a while.
       return json(await draftCommitMessage(store, repo, input));
     }
-    if (segments.length === 4 && ['workspace-review', 'workspace-commit', 'workspace-discard'].includes(segments[3]) && request.method === 'POST') {
+    if (segments.length === 4 && ['workspace-preview', 'workspace-review', 'workspace-commit', 'workspace-discard'].includes(segments[3]) && request.method === 'POST') {
       const input = await body(request);
       await permittedPath(store, repo.path);
-      return await workspaceOperation(store, repo.id, async () => json(segments[3] === 'workspace-review'
-        ? await reviewWorkspace(store, repo, input.handoffId)
-        : segments[3] === 'workspace-discard' ? await discardWorkspace(store, repo, input)
-        : await commitWorkspace(store, repo, input)));
+      return await workspaceOperation(store, repo.id, async () => {
+        if (segments[3] === 'workspace-preview') return json(await previewWorkspace(store, repo, input.handoffId));
+        if (segments[3] === 'workspace-review') return json(await reviewWorkspace(store, repo, input.handoffId));
+        if (segments[3] === 'workspace-discard') return json(await discardWorkspace(store, repo, input));
+        return json(await commitWorkspace(store, repo, input));
+      });
     }
     if (segments.length === 4 && segments[3] === 'reconcile-workspace' && request.method === 'POST') {
       return await workspaceOperation(store, repo.id, async identity => {

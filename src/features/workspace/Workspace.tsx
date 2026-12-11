@@ -54,6 +54,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
   const ticket = tickets.find(value => value.id === ticketId);
   const selectedRun = snapshot.runs.find(value => value.id === runId);
   const claimedRuns = snapshot.runs.filter(value => isClaimed(value.status));
+  const workspaceOwned = claimedRuns.some(run => run.repoId === repo?.id);
   const busy = !!pending;
   const queueSummaries = new Map<string, { total: number; counts: Partial<Record<Ticket['status'], number>> }>();
   for (const item of snapshot.tickets) {
@@ -70,6 +71,13 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
     catch (cause) { void toast.error({ content: errorMessage(cause), duration: 8 }); return false; }
     finally { setPending(''); }
   };
+
+  async function recheckWorkspace() {
+    if (!repo?.handoff || workspaceOwned || busy) return;
+    const { id: handoffId } = repo.handoff;
+    if (!await modal.confirm({ title: 'Recheck reconciled workspace?', content: 'This only inspects Git status. A clean result releases this project gate; eligible tickets may start under existing permissions. Dirty or unavailable Git remains blocked. No files will be changed.', okText: 'Recheck workspace', cancelText: 'Keep blocked' })) return;
+    await execute('Workspace reconciled. Existing execution permissions still apply.', async () => { await reconcileWorkspace(api, repo.id, handoffId); });
+  }
 
   function setRunId(id: string) { void navigate(`/runs/${encode(id)}`); }
 
@@ -116,7 +124,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
         })}
       </ul> : <div className="panel empty-state"><FolderIcon className="project-folder-icon" size={40} weight="duotone" aria-hidden="true" /><h2>No projects yet</h2><p>Add a local folder to get started. New projects start paused.</p></div>}
     </section> : settingsView ? <SettingsPanel key="settings" settings={snapshot.settings} api={api} execute={execute} busy={busy} /> : repo ? <>
-      {assisting ? <TicketEditor key={`agent-${repo.id}`} assisted repo={repo} api={api} execute={execute} busy={busy} onCreated={id => { void navigate(`/projects/${encode(repo.id)}/tickets/${encode(id)}`); }} onRun={setRunId} runs={[]} /> : reviewing ? <WorkspaceCommit key={repo.handoff?.id ?? 'none'} repo={repo} api={api} disabled={busy || snapshot.runs.some(run => run.repoId === repo.id && isClaimed(run.status))} onCommitted={refresh} /> : <>
+      {assisting ? <TicketEditor key={`agent-${repo.id}`} assisted repo={repo} api={api} execute={execute} busy={busy} onCreated={id => { void navigate(`/projects/${encode(repo.id)}/tickets/${encode(id)}`); }} onRun={setRunId} runs={[]} /> : reviewing ? <WorkspaceCommit key={repo.handoff?.id ?? 'none'} repo={repo} api={api} disabled={busy || workspaceOwned} onCommitted={refresh} /> : <>
       <header className="project-header">
         <div className="project-title"><h1 title={repo.path}>{repo.name}</h1><p className="execution-context">{repo.mode === 'paused' ? 'New starts paused. Current runs continue.' : repo.mode === 'approved' ? 'Only approved revisions may start. Dependencies and global capacity still apply.' : 'Automatic execution enabled. Eligible revisions may run without individual approval.'}{snapshot.settings.paused && ' Global scheduler also paused.'} {claimedRuns.length}/{snapshot.settings.maxConcurrentTickets} global slots occupied. One run per project.</p></div>
         <div className="project-controls">
@@ -131,10 +139,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
       {repo.handoff && <section className="workspace-handoff" aria-label="Workspace handoff">
         <div className="workspace-handoff-summary">
           <div className="workspace-handoff-message"><h2>New starts blocked</h2><p>{repo.handoff.files.length ? `Review workspace changes before the next ticket · ${repo.handoff.files.length} recorded ${repo.handoff.files.length === 1 ? 'path' : 'paths'}.` : 'Workspace inspection needs operator review before the next ticket.'}</p><p className="workspace-handoff-next">{handoffNextSteps(repo.handoff, tickets)}</p></div>
-          <div className="toolbar workspace-handoff-actions"><Button href={`/projects/${encode(repo.id)}/review`} icon={<GitCommitIcon size={16} aria-hidden="true" />} onClick={openReview}>Review &amp; commit</Button><Button disabled={busy || snapshot.runs.some(run => run.repoId === repo.id && isClaimed(run.status))} onClick={async () => {
-            if (!await modal.confirm({ title: 'Recheck reconciled workspace?', content: 'This only inspects Git status. A clean result releases this project gate; eligible tickets may start under existing permissions. Dirty or unavailable Git remains blocked. No files will be changed.', okText: 'Recheck workspace', cancelText: 'Keep blocked' })) return;
-            await execute('Workspace reconciled. Existing execution permissions still apply.', async () => { await reconcileWorkspace(api, repo.id, repo.handoff!.id); });
-          }}>Recheck workspace</Button></div>
+          <div className="toolbar workspace-handoff-actions"><Button href={`/projects/${encode(repo.id)}/review`} icon={<GitCommitIcon size={16} aria-hidden="true" />} onClick={openReview}>Review &amp; commit</Button><Button disabled={busy || workspaceOwned} onClick={() => void recheckWorkspace()}>Recheck workspace</Button></div>
         </div>
         <details className="workspace-handoff-details" key={repo.handoff.id}>
           <summary>Details &amp; recovery</summary>
@@ -146,7 +151,7 @@ export default function Workspace({ snapshot, api, refresh, onError }: Props) {
       </section>}
       <TicketBoard key={repo.id} repo={repo} tickets={tickets} snapshot={snapshot} selectedId={ticket?.id} busy={busy} api={api} execute={execute} onOpen={element => { returnFocus.current = element; }} />
       <Modal className="ticket-modal" centered width={880} footer={null} title={creating ? 'New ticket' : ticket?.id ?? 'Ticket unavailable'} open={creating || !!ticketId} onCancel={() => { void navigate(`/projects/${encode(repo.id)}`); }} destroyOnHidden afterOpenChange={open => { if (!open) (returnFocus.current?.isConnected ? returnFocus.current : newTicketLink.current)?.focus({ preventScroll: true }); }}>
-        {creating ? <TicketEditor key={`new-${repo.id}`} repo={repo} api={api} execute={execute} busy={busy} onCreated={id => { void navigate(`/projects/${encode(repo.id)}/tickets/${encode(id)}`); }} onRun={setRunId} runs={[]} /> : ticket ? <TicketEditor key={`${repo.id}-${ticket.id}`} repo={repo} ticket={ticket} tickets={tickets} settings={snapshot.settings} api={api} execute={execute} busy={busy} runs={snapshot.runs.filter(value => value.repoId === repo.id && value.ticketId === ticket.id).sort((a, b) => b.started - a.started)} onCreated={() => undefined} onRun={setRunId} /> : ticketId ? <div className="empty-state"><h2>Ticket not found</h2><p>This ticket is not available in this project.</p><Link to={`/projects/${encode(repo.id)}`}>Return to board</Link></div> : null}
+        {creating ? <TicketEditor key={`new-${repo.id}`} repo={repo} api={api} execute={execute} busy={busy} onCreated={id => { void navigate(`/projects/${encode(repo.id)}/tickets/${encode(id)}`); }} onRun={setRunId} runs={[]} /> : ticket ? <TicketEditor key={`${repo.id}-${ticket.id}`} repo={repo} ticket={ticket} tickets={tickets} settings={snapshot.settings} api={api} execute={execute} busy={busy} runs={snapshot.runs.filter(value => value.repoId === repo.id && value.ticketId === ticket.id).sort((a, b) => b.started - a.started)} onCreated={() => undefined} onRun={setRunId} workspaceOwned={workspaceOwned} onRecheck={() => void recheckWorkspace()} /> : ticketId ? <div className="empty-state"><h2>Ticket not found</h2><p>This ticket is not available in this project.</p><Link to={`/projects/${encode(repo.id)}`}>Return to board</Link></div> : null}
       </Modal>
       </>}
     </> : !selectedRun && <section className="panel empty-state"><h1>Page not found</h1><p>This project, run, or page is unavailable.</p><Link to="/">Return to projects</Link></section>}

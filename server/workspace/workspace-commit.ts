@@ -171,6 +171,16 @@ async function capture(repo: Repo, privateDir: string, preview = false): Promise
   return { result: { id: randomUUID(), head: head || null, files }, entries, fingerprint, expires: Date.now() + AGE, head, ref, index };
 }
 
+/** Read the same bounded, sanitized file versions without creating or replacing a commit review. */
+export async function previewWorkspace(store: Store, repo: Repo, handoffId: unknown): Promise<Pick<WorkspaceReview, 'files'>> {
+  const identity = await inspectWorkspaceIdentity(repo);
+  guard(store, repo, handoffId, identity);
+  const { result } = await capture(repo, store.dataDir);
+  await assertWorkspaceIdentity(repo, identity);
+  guard(store, repo, handoffId, identity);
+  return { files: result.files };
+}
+
 export async function reviewWorkspace(store: Store, repo: Repo, handoffId: unknown): Promise<WorkspaceReview> {
   const identity = await inspectWorkspaceIdentity(repo);
   guard(store, repo, handoffId, identity);

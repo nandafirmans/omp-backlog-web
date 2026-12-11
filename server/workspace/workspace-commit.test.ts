@@ -36,6 +36,29 @@ async function fixture(work: (context: { repo: Repo; store: ReturnType<typeof cr
   } finally { closeStore(store); await rm(root, { recursive: true, force: true }); } // Only this test's disposable repository/private data.
 }
 
+test('read-only workspace preview cannot authorize a commit or invalidate an existing review', async () => {
+  await fixture(async ({ repo, store, git, request }) => {
+    await writeFile(join(repo.path, 'draft.txt'), 'preview this change\n');
+    const input = { handoffId: 'gate' };
+    const original = await request('workspace-review', input);
+    expect(original.status).toBe(200);
+    const review = await original.json() as WorkspaceReview;
+    expect((await request('workspace-preview', input, false)).status).toBe(401);
+    expect((await request('workspace-preview', input, true, false)).status).toBe(403);
+    expect((await request('workspace-preview', { handoffId: 'older-gate' })).status).toBe(409);
+    const response = await request('workspace-preview', input);
+    expect(response.status).toBe(200);
+    const preview = await response.json() as Partial<WorkspaceReview>;
+    expect(preview).toEqual({ files: [{ path: 'draft.txt', status: '??', mode: 'absent → 100644', before: '', after: 'preview this change\n' }] });
+    expect((await request('workspace-commit', { ...input, reviewId: preview.id })).status).toBe(409);
+    const unconfirmed = await request('workspace-commit', { ...input, reviewId: review.id });
+    expect(unconfirmed.status).toBe(400);
+    expect(await unconfirmed.json()).toEqual({ error: 'Confirm the commit and enter a message (1–2000 characters)' });
+    expect(await git('status', '--porcelain')).toBe('?? draft.txt\n');
+    expect(store.get('repos', repo.id)?.handoff?.id).toBe('gate');
+  });
+});
+
 test('authenticated initial commit uses reviewed selection; handoff, permissions and unselected data survive', async () => {
   await fixture(async ({ repo, store, git, request }) => {
     await writeFile(join(repo.path, 'starter.txt'), 'starter\n');

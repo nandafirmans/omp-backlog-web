@@ -14,6 +14,7 @@ import remarkGfm from 'remark-gfm';
 import { requestReviewFeedback } from '../../lib/reviewFeedback';
 import BlockedRecovery from './BlockedRecovery';
 import TicketExecution from './TicketExecution';
+import TicketReview from './TicketReview';
 import { lifecycleLabels, lifecycleOwnsCompletion } from '../../lib/lifecyclePresentation';
 import { errorMessage } from '../../../shared/errors';
 import { ticketsApi } from '../../lib/api';
@@ -23,11 +24,11 @@ import type { Execute, RequestApi } from '../../lib/http';
 const encode = encodeURIComponent;
 const RichMarkdownEditor = lazy(() => import('../../components/RichMarkdownEditor'));
 
-interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated: (id: string) => void; onRun: (id: string) => void; assisted?: boolean }
+interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated: (id: string) => void; onRun: (id: string) => void; assisted?: boolean; workspaceOwned?: boolean; onRecheck?: () => void }
 type TicketPublication = { publicationId: string; workspaceId: string; reviewId: string; reviewVersion: number; proposalSetId: string | null; sourcePlanRevisionId: string | null; taskKey: string; dependencies: string[]; originalRevision: string | null };
 const template = '---\nid: T001\ntitle: \ndepends_on: []\n---\n\n[What to change and where.]\n\n[Constraints or reference, if needed.]\n\nDone when:\n- [Observable result.]\n- [How to verify it.]\n';
 
-export default function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy, runs, onCreated, onRun, assisted = false }: EditorProps) {
+export default function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy, runs, onCreated, onRun, assisted = false, workspaceOwned = false, onRecheck }: EditorProps) {
   const [search, setSearch] = useSearchParams();
   const [draft, setDraft] = useState(ticket?.markdown ?? template);
   const latestDraft = useRef(draft);
@@ -68,11 +69,15 @@ export default function TicketEditor({ repo, ticket, tickets = [], settings, api
   const attachmentBase = path ? `${path}/attachments/` : '';
   const currentRun = runs.find(run => run.id === ticket?.runId);
   const blockedRun = currentRun?.status === 'blocked' ? currentRun : undefined;
+  const reviewRun = currentRun?.revision === ticket?.revision ? currentRun : undefined;
+  const awaitingReview = ticket?.status === 'needs_review';
+  const reviewAvailable = awaitingReview || (ticket?.status === 'done' && !!reviewRun && !reviewRun.lifecycle);
+  const defaultTab = reviewAvailable ? 'review' : 'requirements';
   const tab = search.get('tab');
-  const activeTab = tab === 'execution' || tab === 'activity' || (tab === 'recovery' && blockedRun) ? tab : 'requirements';
+  const activeTab = tab === 'requirements' || tab === 'execution' || tab === 'activity' || (tab === 'recovery' && blockedRun) ? tab : defaultTab;
   function selectTab(key: string) {
     const next = new URLSearchParams(search);
-    if (key === 'requirements') next.delete('tab');
+    if (key === defaultTab) next.delete('tab');
     else next.set('tab', key);
     setSearch(next, { replace: true });
   }
@@ -266,17 +271,23 @@ export default function TicketEditor({ repo, ticket, tickets = [], settings, api
     {(stale || conflict) && <div className="conflict-box" role="alert"><p>{conflict || 'A newer ticket or attachment revision is available. Preserve your draft and reconcile before saving.'}</p><div className="toolbar"><Button icon={<CopyIcon size={16} aria-hidden="true" />} onClick={() => { void navigator.clipboard.writeText(draft).catch(() => setConflict('Clipboard unavailable. Select and copy the Markdown from the editor before loading the current version.')); }}>Copy my draft</Button><Button icon={<DownloadSimpleIcon size={16} aria-hidden="true" />} download={`${ticket?.id ?? 'ticket'}-draft.md`} href={`data:text/markdown;charset=utf-8,${encode(draft)}`}>Download draft</Button><Button icon={<ArrowClockwiseIcon size={16} aria-hidden="true" />} disabled={busy || uploading} onClick={() => void loadCurrentVersion()}>Load current version</Button></div></div>}
     {ticket && <div className="ticket-facts"><p><TreeStructureIcon size={16} aria-hidden="true" /><span>Dependencies</span>{ticket.dependencies.length ? ticket.dependencies.join(', ') : 'None'}</p><p><SealCheckIcon size={16} aria-hidden="true" /><span>Approval</span>{ticket.approvedRevision === ticket.revision ? 'Current revision approved' : 'Current revision not approved'}</p><p><ListChecksIcon size={16} aria-hidden="true" /><span>Acceptance criteria</span>{ticket.criteria.length}</p></div>}
     {ticket && <>
-      <section className="ticket-actions" aria-label="Ticket actions"><div className="toolbar">
+      {activeTab !== 'review' && <section className="ticket-actions" aria-label="Ticket actions"><div className="toolbar">
         {!blockedRun && ticket.status !== 'blocked' && <Button icon={<CheckCircleIcon size={16} aria-hidden="true" />} disabled={actionsBusy || ticket.removed || !!ticket.error || dirty || stale || working || ticket.status === 'done' || ticket.approvedRevision === ticket.revision} onClick={() => void action('approve')}>Approve this revision</Button>}
         {blockedRun && <Button icon={<ArrowCounterClockwiseIcon size={16} aria-hidden="true" />} onClick={() => selectTab('recovery')}>Review recovery</Button>}
         {!blockedRun && ['failed', 'interrupted'].includes(ticket.status) && <Button icon={<ArrowCounterClockwiseIcon size={16} aria-hidden="true" />} disabled={actionsBusy || dirty || stale || ticket.removed || !!ticket.error} onClick={() => void action('retry')}>Review & retry</Button>}
-        {ticket.status === 'needs_review' && !lifecycleOwnsCompletion(currentRun) && <><Button icon={<SealCheckIcon size={16} aria-hidden="true" />} type="primary" className="primary" disabled={actionsBusy || dirty || stale} onClick={() => void action('done')}>Accept evidence · Done</Button><Button icon={<ChatCircleDotsIcon size={16} aria-hidden="true" />} disabled={actionsBusy || dirty || stale} onClick={() => void action('changes')}>Request changes</Button></>}
         {tickets.length > 1 && <><Button icon={<ArrowUpIcon size={16} aria-hidden="true" />} disabled={actionsBusy || tickets[0]?.id === ticket.id || working} onClick={() => { const i = tickets.findIndex(value => value.id === ticket.id); void action('reorder', (tickets[i - 1]?.order ?? ticket.order) - 0.5); }}>Move up</Button><Button icon={<ArrowDownIcon size={16} aria-hidden="true" />} disabled={actionsBusy || tickets.at(-1)?.id === ticket.id || working} onClick={() => { const i = tickets.findIndex(value => value.id === ticket.id); void action('reorder', (tickets[i + 1]?.order ?? ticket.order) + 0.5); }}>Move down</Button></>}
-      <Tooltip title="Approval is revision-bound, not a command to bypass dependencies or pauses. Dependencies wait for Done, not Needs review."><Button type="text" aria-label="About approval" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></div>{ticket.status === 'interrupted' && <p className="warning-text">Recovery required: inspect the previous transcript and partial changes before explicitly retrying. No mutating action is replayed automatically.</p>}{working && <p className="warning-text">To stop active work, open its run and pause it. Repository pause only prevents future starts.</p>}</section>
+      <Tooltip title="Approval is revision-bound, not a command to bypass dependencies or pauses. Dependencies wait for Done, not Needs review."><Button type="text" aria-label="About approval" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></div>{ticket.status === 'interrupted' && <p className="warning-text">Recovery required: inspect the previous transcript and partial changes before explicitly retrying. No mutating action is replayed automatically.</p>}{working && <p className="warning-text">To stop active work, open its run and pause it. Repository pause only prevents future starts.</p>}</section>}
       {ticket.status === 'blocked' && !blockedRun && <p className="warning-text" role="alert">Blocked source run unavailable. Check Activity before taking action.</p>}
       {!blockedRun && currentRun?.lifecycle && <p className={currentRun.lifecycle.phase === 'assistance' ? 'warning-text' : 'muted'}><Tag>{lifecycleLabels[currentRun.lifecycle.phase]}</Tag> {lifecycleOwnsCompletion(currentRun) ? 'The autonomous lifecycle owns completion; routine human Done is unavailable.' : currentRun.lifecycle.exception} <Button icon={<ArrowSquareOutIcon size={16} aria-hidden="true" />} type="link" onClick={() => onRun(currentRun.id)}>Review lifecycle evidence</Button></p>}
     </>}
     {ticket && <Tabs className="ticket-tabs" tabBarGutter={12} activeKey={activeTab} onChange={selectTab} aria-label="Ticket sections" items={[
+      ...(reviewAvailable ? [{ key: 'review', label: <span className="tab-label"><SealCheckIcon size={16} aria-hidden="true" />Review</span>, children: <TicketReview
+        repo={repo} ticket={ticket} run={reviewRun} api={api} workspaceOwned={workspaceOwned} busy={busy} schedulerPaused={settings?.paused} onRun={onRun} onRecheck={onRecheck}
+        actions={awaitingReview && reviewRun && !lifecycleOwnsCompletion(reviewRun) && <div className="toolbar">
+          <Button icon={<SealCheckIcon size={16} aria-hidden="true" />} type="primary" disabled={actionsBusy || dirty || stale || ticket.removed || !reviewRun.evidence.length} onClick={() => void action('done')}>Accept evidence · Done</Button>
+          <Button icon={<ChatCircleDotsIcon size={16} aria-hidden="true" />} disabled={actionsBusy || dirty || stale || ticket.removed} onClick={() => void action('changes')}>Request changes</Button>
+        </div>}
+      /> }] : []),
       { key: 'requirements', label: <span className="tab-label"><ListChecksIcon size={16} aria-hidden="true" />Requirements</span>, children: <>
     {ticket && <div className="requirements-heading"><h3><FileTextIcon size={16} aria-hidden="true" />Requirements</h3><Button icon={<PencilSimpleIcon size={16} aria-hidden="true" />} disabled={actionsBusy || (editing && unsaved)} onClick={() => setEditing(value => !value)}>{editing ? 'Reading view' : 'Edit Markdown'}</Button></div>}
     {!editing && <article className="ticket-reading" aria-label="Ticket requirements"><Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => url.startsWith('attachments/') ? `${attachmentBase}${url.slice('attachments/'.length)}` : defaultUrlTransform(url)} components={{ a: ({ href, children }) => <a href={href} rel="noreferrer">{children}</a> }}>{draft.replace(/^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, '')}</Markdown></article>}

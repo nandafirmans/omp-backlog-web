@@ -340,6 +340,16 @@ input[type='file']::file-selector-button { font: inherit; border: 1px solid var(
 .activity-section > p { margin: 0 0 8px; }
 .activity-section .run-list { border: 1px solid var(--line); }
 .activity-section .attachment-list li { padding: 8px 0; }
+.ticket-review > .notice { margin-top: 0; border-color: var(--warning); }
+.ticket-review > .toolbar { margin-bottom: 16px; }
+.ticket-review .notice h3 { display: flex; align-items: center; gap: 8px; }
+.ticket-review .notice .toolbar { margin-top: 8px; }
+.ticket-review .run-evidence { width: auto; margin: 16px 0 0; padding: 0; }
+.ticket-review .run-evidence > .activity-section + .activity-section { margin-top: 16px; }
+.ticket-review-diff .toolbar { margin-bottom: 8px; }
+.ticket-review-diff .ant-select { flex: 1 1 18ch; min-width: 0; }
+.ticket-review-diff .workspace-diff { border: 1px solid var(--line); }
+.ticket-review-diff .workspace-diff .cm-editor { height: auto; max-height: clamp(160px, 35dvh, 340px); }
 .publication-identifiers { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 8px 0 0; font-size: 13px; }
 .publication-identifiers dt { color: var(--muted); }
 .publication-identifiers dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
