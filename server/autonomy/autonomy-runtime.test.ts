@@ -37,7 +37,13 @@ async function fixture(scenario: string, run: (h: Harness) => Promise<void>, opt
   await writeFile(join(path, 'proof.txt'), scenario === 'noop' ? 'verified\n' : 'pending\n');
   await writeFile(join(path, 'verify.ts'), `import assert from 'node:assert/strict';\nimport { readFile, writeFile } from 'node:fs/promises';\nimport { existsSync } from 'node:fs';\n${options.probeBarrier ? `await writeFile(${JSON.stringify(join(root, 'probe-started'))}, 'started'); while (!existsSync(${JSON.stringify(join(root, 'probe-release'))})) await Bun.sleep(20);\n` : ''}${options.slowVerification ? 'await Bun.sleep(60000);\n' : ''}assert.equal((await readFile('proof.txt','utf8')).trim(), 'verified', 'proof.txt implementation must contain verified'); console.log('host proof verified');\n`);
   await git(path, 'init', '-b', 'main'); await git(path, 'config', 'user.name', 'Protocol Fixture'); await git(path, 'config', 'user.email', 'fixture@example.invalid');
-  await git(path, 'add', 'proof.txt', 'verify.ts'); await git(path, 'commit', '-m', 'Synthetic baseline');
+  if (scenario === 'review-locked-recipe') {
+    await writeFile(join(path, '.git/info/exclude'), '/verify.ts\n/operator-note.txt\n');
+    await writeFile(join(path, 'operator-note.txt'), 'private operator note\n');
+    const verify = join(path, 'verify.ts');
+    await writeFile(verify, `${await readFile(verify, 'utf8')}const baseline = Bun.spawnSync(['git', 'show', 'HEAD:proof.txt']);\nassert.equal(baseline.exitCode, 0);\nassert.equal(baseline.stdout.toString().trim(), 'pending');\nconsole.log('baseline behavior confirmed; candidate regression check passed');\nassert.match(await readFile('proof.txt', 'utf8'), /^verified\\n$/);\nconsole.log('candidate format check passed');\n`);
+  }
+  await git(path, 'add', 'proof.txt', ...(scenario === 'review-locked-recipe' ? [] : ['verify.ts'])); await git(path, 'commit', '-m', 'Synthetic baseline');
   const recipe = { argv: ['/usr/bin/env', 'BUN_BE_BUN=1', process.execPath, 'verify.ts'], files: ['verify.ts'], timeoutSeconds: 90 };
   if (!options.human) {
     repo = { ...repo, completion: { mode: 'autonomous', revision: 'policy-1', updated: Date.now(), verification: recipe, recipeHash: await recipeIdentity(repo, recipe), reviewerModel: options.inheritReviewer ? '' : 'fixture/reviewer', maxCorrections: 2, maxRecoveries: 1 } };
@@ -92,6 +98,21 @@ test('autonomous author report alone never accepts; host recipe, independent ses
     expectNativeAuthorLifecycle(events, 1);
     expect(events.filter(event => event.event === 'prompt' && event.reviewer)).toHaveLength(1);
   });
+}, 30000);
+
+test('reviewer reads the locked ignored recipe and gets the exact host results without reading other ignored files', async () => {
+  await fixture('review-locked-recipe', async h => {
+    await h.start();
+    const run = await terminal(h);
+    expect(run.status).toBe('done');
+    const life = run.lifecycle!;
+    expect(life.verification[0]).toMatchObject({ candidateTree: life.candidate!.tree, recipeHash: life.recipeHash, exitCode: 0 });
+    expect(life.verification[0]!.output).toContain('baseline behavior confirmed; candidate regression check passed');
+    expect(life.verification[0]!.output).toContain('candidate format check passed');
+    expect(life.reviews[0]?.verdict).toBe('pass');
+    expect(life.publication?.tree).toBe(life.candidate!.tree);
+    expect(await git(h.repo.path, 'ls-files', '--', 'verify.ts', 'operator-note.txt')).toBe('');
+  }, { engineeringMode: 'standard' });
 }, 30000);
 
 test('unrecognized OMP version output stops author admission before provider work or publication', async () => {
@@ -938,6 +959,7 @@ test('self-pass, missing criterion evidence, pass findings and stale trees are r
     expect(() => parseIndependentReview({ ...valid, findings: ['Unresolved'] }, run, ticket, 'independent')).toThrow();
     expect(() => parseIndependentReview({ ...valid, candidateTree: 'wrong' }, run, ticket, 'independent')).toThrow();
     expect(() => parseIndependentReview(valid, { ...run, lifecycle: { ...run.lifecycle!, verification: [] } }, ticket, 'independent')).toThrow();
+    expect(() => parseIndependentReview(valid, { ...run, lifecycle: { ...run.lifecycle!, verificationFloor: run.lifecycle!.verification.length } }, ticket, 'independent')).toThrow('fresh post-invalidation host verification');
     expect(safeIncompleteVerificationRecovery({ ...run, lifecycle: { ...run.lifecycle!, recoveries: 1 } }, ticket, { status: 'blocked', recoverableCause: 'incomplete_verification', evidence: valid.criteria })).toBe(false);
     expect(() => assertAutonomyAuthority(h.store, { ...run, status: 'running', revision: 'stale' } as Run)).toThrow();
     expect(() => assertAutonomyAuthority(h.store, { ...run, status: 'running', progress: { ...run.progress!, deadline: Date.now() - 1 } })).toThrow('deadline');

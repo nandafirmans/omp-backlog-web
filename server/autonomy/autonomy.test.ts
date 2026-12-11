@@ -3,7 +3,7 @@ import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFi
 import { join } from 'node:path';
 import type { Repo, Run, Store, VerificationRecipe } from '../../shared/contracts';
 import { closeStore, createStore, digest } from '../store';
-import { assertCandidate, captureBaseline, captureCandidate, publishCandidate, recipeIdentity, reconcilePublication, verifyCandidate } from './autonomy';
+import { assertCandidate, captureBaseline, captureCandidate, publishCandidate, readLockedRecipeSource, recipeIdentity, reconcilePublication, verifyCandidate } from './autonomy';
 import { assertWorkspaceIdentity, inspectWorkspaceIdentity } from '../workspace/workspace-identity';
 
 interface Fixture { repo: Repo; store: Store; run: Run; git: (...args: string[]) => Promise<string>; guard: () => void }
@@ -126,7 +126,11 @@ test('recipe byte changes and revoked policy block host checks and publication',
   await fixture(async context => {
     const { repo, store, run, guard } = context;
     await ready(context);
+    const { policy, recipeHash } = run.lifecycle!;
+    await expect(readLockedRecipeSource(repo, policy.verification, recipeHash, 'check.js')).resolves.toContain('host checked');
+    await expect(readLockedRecipeSource(repo, policy.verification, recipeHash, 'work.txt')).rejects.toThrow('not a locked verification file');
     await writeFile(join(repo.path, 'check.js'), 'console.log("weaker")');
+    await expect(readLockedRecipeSource(repo, policy.verification, recipeHash, 'check.js')).rejects.toThrow('Verification recipe changed');
     const receipt = await verifyCandidate(store, repo, run, new AbortController().signal, guard);
     expect(receipt.outcome).toBe('blocked'); expect(receipt.exitCode).toBeNull();
     await expect(publishCandidate(store, repo, run, guard)).rejects.toThrow();

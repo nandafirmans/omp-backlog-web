@@ -113,16 +113,29 @@ export async function assertCandidate(store: Store, repo: Repo, expected: Candid
   const current = await candidate(store, repo);
   if (current.fingerprint !== expected.fingerprint || current.tree !== expected.tree || current.indexHash !== expected.indexHash) reject('Candidate drifted after capture');
 }
-export async function recipeIdentity(repo: Repo, recipe: VerificationRecipe): Promise<string> {
+async function readRecipe(repo: Repo, recipe: VerificationRecipe, sourcePath?: string) {
   if (!Array.isArray(recipe.argv) || !recipe.argv.length || recipe.argv.length > 64 || recipe.argv.some(arg => typeof arg !== 'string' || arg.length > 4096 || /\p{Cc}/u.test(arg)) || !recipe.argv[0]?.trim() || !Array.isArray(recipe.files) || !recipe.files.length || recipe.files.length > 32 || new Set(recipe.files).size !== recipe.files.length || !Number.isInteger(recipe.timeoutSeconds) || recipe.timeoutSeconds < 1 || recipe.timeoutSeconds > 1800) reject('Invalid explicit verification recipe');
   const files = [];
+  let source: string | undefined;
   for (const path of [...recipe.files].sort()) {
     if (!w.safeName(path) || path.startsWith('/')) reject('Unsafe recipe path');
     const bytes = await w.worktreeBytes(repo, path);
-    w.text(bytes);
+    const text = w.text(bytes);
+    if (path === sourcePath) source = text;
     files.push([path, digest(bytes)]);
   }
-  return digest(JSON.stringify({ argv: recipe.argv, timeoutSeconds: recipe.timeoutSeconds, files }));
+  return { hash: digest(JSON.stringify({ argv: recipe.argv, timeoutSeconds: recipe.timeoutSeconds, files })), source };
+}
+
+export async function recipeIdentity(repo: Repo, recipe: VerificationRecipe): Promise<string> {
+  return (await readRecipe(repo, recipe)).hash;
+}
+
+export async function readLockedRecipeSource(repo: Repo, recipe: VerificationRecipe, expectedHash: string, path: string): Promise<string> {
+  if (!recipe.files.includes(path)) reject('Source path is not a locked verification file');
+  const { hash, source } = await readRecipe(repo, recipe, path);
+  if (hash !== expectedHash || source === undefined) reject('Verification recipe changed');
+  return source;
 }
 async function assertRunWorkspace(repo: Repo, run: Run) {
   if (!run.workspace) reject('Workspace identity is unavailable; inspect the repository before retrying');

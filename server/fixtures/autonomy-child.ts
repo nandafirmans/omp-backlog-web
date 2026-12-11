@@ -182,17 +182,29 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (frame.isError === true && frame.id === 'result' && config.misreportOnce) { await log({ event: 'host-rejected', id: frame.id, message: JSON.stringify(frame.result) }); submitResult(session.authorFiles); continue; }
+    if (frame.id === 'private-note') {
+      if (frame.isError !== true) throw new Error('Reviewer could read an uncommissioned ignored file');
+      host('locked-recipe', 'candidate_source', { path: 'verify.ts' });
+      continue;
+    }
     if (frame.isError === true) { await log({ event: 'host-rejected', id: frame.id }); settled = true; send({ type: 'session_settled' }); continue; }
     if (frame.id === 'evidence') {
       const files = config.forgetFirstAttemptFile && session.turns > 1 ? session.authorFiles.filter(path => path !== 'extra.txt') : session.authorFiles;
       submitResult(config.misreportOnce && !misreported ? (misreported = true, files.filter(path => path !== 'proof.txt')) : files);
     }
     else if (frame.id === 'result') { if (config.scenario === 'blocked' || config.scenario === 'recovery' && session.turns === 1 || engineering && !hostFailure && session.turns === 1 || config.scenario === 'engineering-chain' && session.turns === 2) continue; settled = true; send({ type: 'session_settled' }); }
-    else if (frame.id === 'diff') host('source', 'candidate_source', { path: 'proof.txt' });
-    else if (frame.id === 'source') {
+    else if (frame.id === 'diff') host(config.scenario === 'review-locked-recipe' ? 'private-note' : 'source', 'candidate_source', { path: config.scenario === 'review-locked-recipe' ? 'operator-note.txt' : 'proof.txt' });
+    else if (frame.id === 'locked-recipe') {
+      if (!JSON.stringify(frame.result).includes("assert.equal(baseline.exitCode, 0)")) throw new Error('Reviewer did not receive commissioned recipe source');
+      host('source', 'candidate_source', { path: 'proof.txt' });
+    } else if (frame.id === 'source') {
       const revision = /revision ([a-f0-9]+)\./.exec(prompt)![1];
       const tree = /Candidate tree: ([a-f0-9]+)/.exec(prompt)![1];
       const criteria = JSON.parse(/Criteria: (\[[^\n]+\])/.exec(prompt)![1]) as string[];
+      if (config.scenario === 'review-locked-recipe') {
+        const receipts = JSON.parse(/Actual host verification: (\[[^\n]+\])/.exec(prompt)![1]) as { candidateTree: string; exitCode: number; output: string }[];
+        if (!receipts.some(r => r.candidateTree === tree && r.exitCode === 0 && r.output.includes('baseline behavior confirmed') && r.output.includes('candidate format check passed'))) throw new Error('Reviewer did not receive the host results for both checks');
+      }
       const changes = config.scenario === 'always-findings' || config.scenario === 'engineering-host-review-bound' || config.scenario === 'findings' && reviewNumber === 1;
       const verdict = config.scenario === 'inconclusive' ? 'inconclusive' : changes ? 'changes_required' : 'pass';
       host('review', 'backlog_review', { revision, sessionId: session.id, candidateTree: config.scenario === 'wrong-tree' ? '0'.repeat(40) : tree, verdict, findings: changes ? ['Improve proof implementation and repeat the original checks.'] : verdict === 'inconclusive' ? ['Product intent needs owner clarification.'] : [], criteria: criteria.map(criterion => ({ criterion, evidence: 'Independently read immutable proof.txt candidate blob and actual host command result (synthetic reviewer).' })) });
