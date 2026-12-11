@@ -1,0 +1,28 @@
+# Backlog Web: solo autopilot assessment
+
+**6/10 for solo autopilot; 8/10 as a local OMP queue and review console.** Product judgment, not a benchmark. The app is most useful when several well-specified tickets are already waiting and the developer wants to stop dispatching them by hand. For one interactive task, plain OMP is quicker to start and uses the same execution agent.
+
+| Dimension | Rating | Why |
+| --- | ---: | --- |
+| Queue and operator control | 8/10 | Durable queue, exact-revision approval, dependency ordering, pause controls and bounded concurrency across independent repositories. The backend keeps running after the browser closes. [Scheduling](../README.md#scheduling-and-recovery) |
+| Time to delegate | 5/10 | Manual tickets can skip chat. The assisted path goes through a response, ticket generation and exact-revision approval before scheduling. Valuable for ambiguous requests, overhead for a clear one. [Ticket creation](../README.md#create-with-agent-optional) |
+| Unattended completion | 5/10 | Human review is the default. Dirty changes outside `.omp-backlog/` can block the next start in that repository until reconciliation. Opt-in Autonomous mode can verify and commit locally, but requires a trusted project recipe, an eligible Git workspace and intervention on exceptions. [Completion policy](../README.md#autonomous-completion-opt-in) · [Git handoff](../README.md#operator-controlled-local-commits) |
+
+The local runner, repo-owned Markdown and revision-bound run history differentiate it from hosted assignment flows. This is not an OS sandbox or an offline-model guarantee. Human-reviewed receipts are agent claims; the autonomous host checks are a separate evidence class. [Security boundaries](../README.md#security-boundaries) · [Workflow evidence](current-agent-workflow.md#what-changed)
+
+The [Chrome re-drive](../.omp/skills/verify-backlog/features/README.md#chrome-relay-re-drive-2026-12-11) proved one live-provider ticket from drafting through human Done in a disposable project. The [earlier live trial](current-agent-workflow.md#latest-real-provider-validation) observed host verification, restricted review, local commit and automatic Done on a first attempt, not a recovery. Neither measured recurring time savings or proved unattended recovery on normal work.
+
+## How others do it
+
+| Reference | Path from task to result | Lesson for Backlog Web |
+| --- | --- | --- |
+| GitHub Copilot cloud agent | Assign an existing issue; work runs in a GitHub-hosted sandbox and comes back as a draft PR for human review. The agent cannot approve or merge it. [Assignment](https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/kick-off-a-task) · [Sandbox](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/about-cloud-sandboxes) · [Approval limits](https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/risks-and-mitigations) | Make delegation an action on the task the user already has; return one reviewable result. |
+| Codex Cloud with Linear | Assign or mention Codex on a Linear issue; a separate cloud workspace does the work and Codex posts progress and a result link. The user can inspect the diff, request changes or open a PR. Issue assignment is not documented as dependency scheduling or automatic merging. [Linear integration](https://developers.openai.com/codex/integrations/linear) · [Cloud workflow](https://developers.openai.com/codex/cloud) | Keep status on the original task and lead with the result, not the transcript. |
+| Codex local worktrees | Start work from a selected branch in a dedicated worktree. Review there or transfer the work to the foreground checkout through Handoff. This keeps edits separate; it is not an OS sandbox. [Worktree workflow](https://learn.chatgpt.com/docs/environments/git-worktrees) | Protect the user's checkout if Git handoff repeatedly stalls their own work. A worktree helps with edit collisions, not with merging dependent changes safely. |
+| OpenAI Symphony | Poll an issue tracker, dispatch eligible issues with bounded concurrency into per-issue workspaces, and put runtime policy in repo-owned `WORKFLOW.md`. The draft spec allows success to end at Human Review; it does not prescribe automatic merges. The reference implementation is a preview for trusted environments. [Spec](https://github.com/openai/symphony/blob/main/SPEC.md) · [Preview caveat](https://github.com/openai/symphony#readme) | Closest architecture. Keep dispatch and exceptions visible; a second task-management workflow is not necessary if an existing tracker is authoritative. |
+
+## What to do next
+
+Keep plain OMP plus `BACKLOG.md` as the baseline: one session can walk a sequence of tasks, but it is not a background scheduler. Use Backlog Web on a small batch of real tickets only if that distinction matters. Skip assisted drafting for already clear tasks. Count hands-on minutes, interruptions, and results usable at the end against comparable tasks handled directly. Do not count agent runtime as hands-on time. No more disposable demos are needed to answer the usefulness question.
+
+If the queue saves time but the handoff costs too much, first make the ticket show the diff, check results and next decision together, keeping acceptance and Git publication permissions distinct. If your actual problem is a shared dirty checkout repeatedly blocking work, consider per-ticket workspaces **then**, not before. They require separate integration, re-verification and recovery rules; the current runner intentionally excludes linked worktrees sharing Git metadata. [Existing workspace design](phase-6-concurrent-execution.md#phase-6b-recommendation)
