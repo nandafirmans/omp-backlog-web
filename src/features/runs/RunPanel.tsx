@@ -11,11 +11,12 @@ import RunUsage from './RunUsage';
 import BudgetRetry, { budgetExhausted } from './BudgetRetry';
 import LifecycleProgress from './LifecycleProgress';
 import RunEvidence from './RunEvidence';
-import { lifecycleLabels, lifecycleOwnsCompletion } from '../../lib/lifecyclePresentation';
+import { lifecycleLabels, lifecycleOwnsCompletion, terminalHostFailure } from '../../lib/lifecyclePresentation';
 import { errorMessage } from '../../../shared/errors';
 import { runsApi } from '../../lib/api';
 import Status from '../../components/Status';
 import type { Execute, RequestApi } from '../../lib/http';
+import { commandText } from '../workspace/completionPolicy';
 
 const encode = encodeURIComponent;
 
@@ -49,6 +50,8 @@ export default function RunPanel({ run, ticket, repo, api, execute, busy, onClos
     });
     return () => cancelAnimationFrame(frame);
   }, [view, focusRequest]);
+  const hostFailure = terminalHostFailure(run);
+  const hostCommand = hostFailure ? commandText(hostFailure.receipt.argv) : '';
   return <section ref={section} className="panel run-panel" tabIndex={-1} aria-labelledby="run-heading">
     <div className="section-heading run-heading">
       <div>
@@ -63,7 +66,11 @@ export default function RunPanel({ run, ticket, repo, api, execute, busy, onClos
     </div>
     {run.status === 'stopping' && <p className="notice" role="status">Stopping... Waiting for the agent and its child work to actually stop. Completed actions are not rolled back.</p>}
     {old && <p className="warning-text">Requirements changed during or after this run. This evidence belongs to an older revision and cannot complete the current ticket.</p>}
-    {run.error && <p role="alert" className="error-banner">{run.error}</p>}
+    {hostFailure ? <div role="alert" className="error-banner">
+      <strong>Host check {hostFailure.receipt.outcome} · {hostFailure.receipt.exitCode === null ? 'exit code unavailable' : `exit ${hostFailure.receipt.exitCode}`}</strong>
+      <div><code>{hostCommand.length > 240 ? `${hostCommand.slice(0, 239)}…` : hostCommand}</code></div>
+      {(hostFailure.diagnostic || run.error) && <div>{hostFailure.diagnostic || run.error}</div>}
+    </div> : run.error && <p role="alert" className="error-banner">{run.error}</p>}
     {ticket && budgetExhausted(run) && <div className="toolbar"><BudgetRetry run={run} ticket={ticket} api={api} execute={execute} busy={busy} /></div>}
     {run.blocker && <details className="blocker-box run-blocker">
       <summary>Blocker and recovery instructions</summary>
