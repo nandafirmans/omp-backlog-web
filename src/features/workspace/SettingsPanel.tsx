@@ -118,7 +118,7 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
             setDraft(current => ({ ...current, tokenBudget: event.target.checked ? null : finiteTokenBudget.current }));
           }}>No cumulative token limit</Checkbox>
           {draft.tokenBudget === null && <p className="warning-text">No token cap. Time limit and safety gates still apply.</p>}
-          <p className="settings-safety">Limits stop work; they never restart it. Human review is still required before Done.</p>
+          <p className="settings-safety">Limits stop work; they never restart it. Each project's completion policy (Human review or Autonomous) determines how tickets reach Done.</p>
           <details className="settings-details"><summary>Pause and restart controls</summary><p>Use Pause all new starts on Projects to prevent new sessions. Pause a selected run separately to interrupt its execution. Saving these settings does neither.</p></details>
         </div>
       </section>
