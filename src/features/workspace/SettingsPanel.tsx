@@ -42,17 +42,19 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
 
   const catalogue = discovery?.executable === draft.executable ? discovery : undefined;
   const currentDiscovery = catalogue?.requestedModel === draft.model && !loading && !error ? catalogue : undefined;
+  const missingModel = !!draft.model && currentDiscovery?.model === '';
   const modelOptions = [
     { value: '', label: 'OMP configured default' },
     ...(catalogue?.models ?? []).map(model => ({ value: `${model.provider}/${model.id}`, label: `${model.name} · ${model.provider}/${model.id}` })),
   ];
-  if (draft.model && !modelOptions.some(option => option.value === draft.model)) modelOptions.push({ value: draft.model, label: `${draft.model} · ${currentDiscovery ? 'unavailable' : 'not verified'}` });
+  if (draft.model && !modelOptions.some(option => option.value === draft.model)) modelOptions.push({ value: draft.model, label: `${draft.model} · ${missingModel ? 'not discovered' : 'not verified'}` });
   const thinkingOptions = [
     { value: '', label: 'OMP default' },
     ...(currentDiscovery?.thinkingLevels ?? []).map(level => ({ value: level, label: level })),
   ];
   if (draft.thinking && !thinkingOptions.some(option => option.value === draft.thinking)) thinkingOptions.push({ value: draft.thinking, label: `${draft.thinking} · ${currentDiscovery ? 'unsupported' : 'not verified'}` });
   const executionChanged = draft.executable !== settings.executable || draft.model !== settings.model;
+  const modelNeedsDiscovery = !!draft.model && executionChanged && currentDiscovery?.model !== draft.model;
   const thinkingNeedsDiscovery = !!draft.thinking && !currentDiscovery?.thinkingLevels.includes(draft.thinking) && (executionChanged || draft.thinking !== (settings.thinking ?? ''));
   const editableKeys = ['engineeringMode', 'executable', 'model', 'thinking', 'roots', 'timeLimitMinutes', 'tokenBudget', 'maxConcurrentTickets'] as const;
   const stale = editableKeys.some(key => JSON.stringify(settings[key] ?? (key === 'engineeringMode' ? 'standard' : '')) !== JSON.stringify(base[key] ?? (key === 'engineeringMode' ? 'standard' : '')));
@@ -68,7 +70,7 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!dirty || stale || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid) return;
+    if (!dirty || stale || modelNeedsDiscovery || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid) return;
     if (draft.tokenBudget === null && settings.tokenBudget !== null && !await modal.confirm({ title: 'Remove the workspace cumulative token limit?', autoFocusButton: 'cancel', okText: 'Save uncapped default', cancelText: 'Keep editing', content: <p>New attempts inheriting workspace settings will have no cumulative token cap. Usage and cost may keep growing until the run finishes or another stop condition applies. Ticket-specific caps still override this default. Existing runs keep their recorded limits. Native auto-compaction, the time limit, pause controls and human acceptance remain.</p> })) return;
     await execute('Settings saved. Existing runs are not restarted.', async () => {
       const saved = await api<Settings>('/api/settings', jsonRequest('PATCH', { engineeringMode: draft.engineeringMode ?? 'standard', executable: draft.executable, model: draft.model, thinking: draft.thinking ?? '', roots: roots.split('\n').map(value => value.trim()).filter(Boolean), timeLimitMinutes: draft.timeLimitMinutes, tokenBudget: draft.tokenBudget, maxConcurrentTickets: draft.maxConcurrentTickets }));
@@ -96,6 +98,8 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
             <span role="status">{loading ? 'Discovering models…' : currentDiscovery ? `${currentDiscovery.models.length} models available${currentDiscovery.model ? '' : '. Pick a model for thinking levels.'}` : 'Refresh to verify this executable.'}</span>
           </div>
           {error && <p role="alert" className="error-banner">Model discovery failed: {error}. Saved settings are unchanged.</p>}
+          {missingModel && <p role="alert" className="warning-text">Selected model not in discovered models. Choose a model or OMP configured default.</p>}
+          {modelNeedsDiscovery && !missingModel && <p className="warning-text">Refresh models to verify this selection before saving.</p>}
           {thinkingNeedsDiscovery && <p role="alert" className="warning-text">Refresh models to validate this thinking level, or select OMP default.</p>}
           {currentDiscovery && draft.thinking && !currentDiscovery.thinkingLevels.includes(draft.thinking) && !thinkingNeedsDiscovery && <p className="warning-text">Saved thinking level is unsupported by this model. Choose another.</p>}
           <details className="settings-details"><summary>Model discovery &amp; defaults</summary><p>The catalogue uses a restricted profile; custom models and global configuration are not inherited. Credentials stay outside this website. Discovery does not start a ticket run.</p><p>Changing models resets incompatible thinking to OMP default. Explicit thinking applies only to new sessions, not resumed work.</p>{currentDiscovery?.model && <p>Discovery model: <code>{currentDiscovery.model}</code>. The configured execution default can differ.</p>}</details>
@@ -130,7 +134,7 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
           setBase(settings); setDraft(settings); setRoots(settings.roots.join('\n'));
           finiteTokenBudget.current = settings.tokenBudget ?? 500000;
           if (draft.executable !== settings.executable || draft.model !== settings.model) void discover(settings.executable, settings.model);
-        }}>Load saved settings</Button><Button icon={<FloppyDiskIcon size={16} aria-hidden="true" />} type="primary" htmlType="submit" disabled={busy || !dirty || stale || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid}>Save settings</Button></div>
+        }}>Load saved settings</Button><Button icon={<FloppyDiskIcon size={16} aria-hidden="true" />} type="primary" htmlType="submit" disabled={busy || !dirty || stale || modelNeedsDiscovery || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid}>Save settings</Button></div>
       </div>
     </form>
   </section>;

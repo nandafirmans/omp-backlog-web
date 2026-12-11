@@ -44,7 +44,7 @@ export async function settingsRoutes(ctx: RouteContext): Promise<Response | unde
     const model = string(input.model, 'model', 512);
     if (!executable || executable.includes('\0')) throw new HttpError(400, 'Set an OMP executable path or command');
     if (model && (!/^[^/]+\/.+$/u.test(model) || /\p{Cc}/u.test(model))) throw new HttpError(400, 'Choose an exact provider/model');
-    return json(await discoverExecutionModels(executable, model));
+    return json(await discoverExecutionModels(executable, model, { allowMissing: true }));
   }
   if (url.pathname === '/api/settings' && request.method === 'PATCH') {
     const input = await body(request); const settings = store.settings();

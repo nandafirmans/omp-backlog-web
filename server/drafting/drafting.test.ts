@@ -69,8 +69,9 @@ test('execution model discovery uses isolated metadata-only RPC and cleans up su
     expect(selected.model).toBe('fixture/text');
     expect(selected.thinkingLevels).toEqual(['off']);
     await expect(discoverExecutionModels(executable, 'other/text')).rejects.toThrow('not available');
+    expect(await discoverExecutionModels(executable, 'other/text', { allowMissing: true })).toEqual({ models: initial.models, model: '', thinkingLevels: [] });
     const log = (await readFile(join(root, 'child.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-    expect(log.filter(event => event.event === 'exit')).toHaveLength(3);
+    expect(log.filter(event => event.event === 'exit')).toHaveLength(4);
     expect(log.some(event => ['prompt', 'goal', 'set_thinking_level'].includes(event.command))).toBe(false);
     for (const child of log.filter(event => event.event === 'spawn')) {
       expect(() => process.kill(child.pid, 0)).toThrow();
@@ -86,7 +87,7 @@ test('execution model discovery has no invented default and rejects unsafe or st
     expect(result.thinkingLevels).toEqual([]);
   }, 'unselected');
   await fixture(async ({ executable }) => {
-    await expect(discoverExecutionModels(executable, '')).rejects.toThrow('discovery failed');
+    await expect(discoverExecutionModels(executable, 'fixture/retired', { allowMissing: true })).rejects.toThrow('discovery failed');
   }, 'unsafe');
   await fixture(async ({ root, executable }) => {
     await expect(discoverExecutionModels(executable, '')).rejects.toThrow('discovery failed');

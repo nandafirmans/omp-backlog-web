@@ -26,6 +26,11 @@ await mkdir(dirname(sessionFile), { recursive: true });
 const session: { id: string; thinking?: string; model?: string; messages?: Record<string, unknown>[]; goal?: 'active' | 'paused' } = args.includes('--resume')
   ? JSON.parse(await readFile(sessionFile, 'utf8'))
   : { id: crypto.randomUUID(), thinking: 'medium', model: args.includes('--model') ? argument('--model') : '' };
+if (session.model === 'fixture/retired') {
+  await Bun.sleep(100); // Let the host persist process identity before this early startup exit.
+  console.error(`\x1b[31mModel "${session.model}" not found. Run "omp models" to see available models.\x1b[0m`);
+  process.exit(1);
+}
 await writeFile(sessionFile, JSON.stringify(session));
 const log = (event: Record<string, unknown>) => appendFile(join(process.cwd(), 'fixture-events.jsonl'), JSON.stringify({ ...event, pid: process.pid, sessionId: session.id }) + '\n');
 const send = (frame: Frame) => process.stdout.write(JSON.stringify(frame) + '\n');

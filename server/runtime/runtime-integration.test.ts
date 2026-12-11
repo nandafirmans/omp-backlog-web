@@ -12,6 +12,7 @@ import { closeStore, createStore, database, subscribe } from '../store';
 import { writeTicket } from '../tickets/tickets';
 import { createApi } from '../http/api';
 import { inspectWorkspaceIdentity } from '../workspace/workspace-identity';
+import { applyTicketAction } from '../tickets/ticket-actions';
 
 // These are process/protocol acceptance tests. The child verifies a disposable
 // proof file; it does not exercise a real OMP installation, model, or credentials.
@@ -819,6 +820,34 @@ test('uncapped ticket omits native token budget, keeps accounting/compaction and
     expect(harness.store.list('runs')).toHaveLength(1);
   }, { tokenBudget: 7, timeLimitMinutes: 0.15 });
 }, 20_000);
+
+test('a retired workspace model sends no prompt; a saved ticket override needs explicit retry and starts the exact replacement', async () => {
+  await withHarness(async harness => {
+    const repo = await repository(harness, 'retired-model');
+    const selected = await ticket(harness, repo);
+    await start(harness);
+    const failed = await waitFor('stale model rejection and observed child exit', () => harness.store.list('runs').find(run => run.status === 'failed' && run.pid === null));
+    expect(failed.configuration?.model).toBe('fixture/retired');
+    expect(failed.error).toContain('OMP model "fixture/retired" is unavailable. No ticket prompt was sent.');
+    expect(failed.error).toContain('under this ticket’s Execution tab, then retry');
+    expect(await events(repo)).toEqual([]);
+    await expect(readFile(join(repo.path, 'proof.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const saved = { ...harness.store.get('tickets', `${repo.id}/${selected.id}`)!, execution: { model: 'fixture/ticket-model' } };
+    harness.store.save('tickets', saved);
+    await harness.runtime!.reconcile();
+    expect(harness.store.list('runs')).toHaveLength(1);
+
+    applyTicketAction(harness.store, saved, { action: 'retry' });
+    harness.runtime!.wake();
+    const replacement = await running(harness);
+    expect(replacement.id).not.toBe(failed.id);
+    expect(replacement.progress?.model).toBe('fixture/ticket-model');
+    expect(harness.store.settings().model).toBe('fixture/retired');
+    await finish(harness, replacement);
+    expect(await readFile(join(repo.path, 'proof.txt'), 'utf8')).toBe('verified\n');
+  }, { model: 'fixture/retired' });
+}, 10_000);
 
 test('ticket model/budget are snapshotted and native compaction does not change resume limits', async () => {
   await withHarness(async harness => {

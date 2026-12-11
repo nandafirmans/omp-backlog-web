@@ -25,6 +25,7 @@ export default function TicketExecution({ ticket, settings, api, disabled, onDir
   const selected = draft.model ?? settings.model;
   const catalogue = discovery?.executable === settings.executable ? discovery : undefined;
   const current = catalogue?.requested === selected && !loading && !error ? catalogue : undefined;
+  const missingModel = !!selected && current?.model === '';
   const unlimited = draft.tokenBudget === null;
   const invalidBudget = draft.tokenBudget !== undefined && draft.tokenBudget !== null && (!Number.isInteger(draft.tokenBudget) || draft.tokenBudget < 1 || draft.tokenBudget > 10000000);
   const needModel = draft.model !== undefined && draft.model !== '' && draft.model !== base.execution.model && current?.model !== draft.model;
@@ -43,7 +44,7 @@ export default function TicketExecution({ ticket, settings, api, disabled, onDir
   }
 
   const models = [{ value: inherit, label: `Workspace default · ${settings.model || 'OMP default'}` }, { value: '', label: 'OMP configured default' }, ...(catalogue?.models ?? []).map(model => ({ value: `${model.provider}/${model.id}`, label: `${model.name} · ${model.provider}/${model.id}` }))];
-  if (draft.model && !models.some(model => model.value === draft.model)) models.push({ value: draft.model, label: `${draft.model} · not verified` });
+  if (draft.model && !models.some(model => model.value === draft.model)) models.push({ value: draft.model, label: `${draft.model} · ${missingModel ? 'not discovered' : 'not verified'}` });
   const levels = [{ value: inherit, label: draft.model === undefined ? `Workspace default · ${settings.thinking || 'OMP default'}` : 'OMP default' }, { value: '', label: 'OMP default (explicit)' }, ...(current?.thinkingLevels ?? []).map(value => ({ value, label: value }))];
   if (draft.thinking && !levels.some(level => level.value === draft.thinking)) levels.push({ value: draft.thinking, label: `${draft.thinking} · not verified` });
 
@@ -77,7 +78,8 @@ export default function TicketExecution({ ticket, settings, api, disabled, onDir
     {(unlimited || draft.tokenBudget === undefined && settings.tokenBudget === null) && <p className="warning-text">No token cap{unlimited ? '' : ' (inherited)'}. Time limit: {settings.timeLimitMinutes.toLocaleString('en-US')} min. Safety and review gates still apply.</p>}
     <div className="toolbar"><Button icon={<ArrowClockwiseIcon size={16} aria-hidden="true" />} disabled={disabled || loading} onClick={() => void discover()}>{error ? 'Retry model discovery' : 'Load models'}</Button><Button icon={<FloppyDiskIcon size={16} aria-hidden="true" />} type="primary" disabled={disabled || loading || !dirty || stale || !!loadError || invalidBudget || needModel || needThinking} onClick={() => void save()}>Save</Button><Tooltip title="Native OMP automatic context compaction runs during execution at its configured threshold. It may consume tokens; any token cap and the time limit still apply."><Button type="text" aria-label="About context compaction" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip><span className={dirty ? 'warning-text ticket-execution-status' : 'muted ticket-execution-status'} role="status">{loading ? 'Discovering models…' : dirty ? 'Unsaved changes' : hasOverrides ? 'Ticket overrides saved' : 'Using global settings'}</span></div>
     {error && <p className="error-banner" role="alert">{error}. Existing execution settings stay unchanged.</p>}
-    {(needModel || needThinking) && <p className="warning-text">Load models to validate changed model/thinking choices before saving.</p>}
+    {missingModel && <p className="warning-text" role="alert">{draft.model === undefined ? 'Workspace model' : 'Selected model'} not in discovered models. Choose a model or OMP configured default.</p>}
+    {!missingModel && (needModel || needThinking) && <p className="warning-text">Load models to validate changed model/thinking choices before saving.</p>}
     {invalidBudget && <p className="error-banner" role="alert">Enter a whole token budget from 1 to 10,000,000.</p>}
     {(stale || loadError) && <div className="error-banner" role="alert"><p>{loadError || 'Ticket revision or execution settings changed.'} Your selections are preserved. Copy them before loading the current settings.</p><Button icon={<ArrowClockwiseIcon size={16} aria-hidden="true" />} disabled={disabled} onClick={async () => {
       if (dirty && !await modal.confirm({ title: 'Replace unsaved execution settings?', okText: 'Load current settings', cancelText: 'Keep editing' })) return;

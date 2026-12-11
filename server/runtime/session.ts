@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import type { Repo, Run, Ticket } from '../../shared/contracts';
 import { runEngineeringMode } from '../../shared/contracts';
 import { snapshotTicket } from '../tickets/tickets';
@@ -14,7 +15,7 @@ import { identity } from './process-identity';
 import { runSummaries } from '../store';
 import { errorMessage } from '../../shared/errors';
 import type { Execution, RuntimeState } from './state';
-import { privateDir, redact } from './state';
+import { privateDir } from './state';
 import type { Executions } from './execution';
 import type { Lifecycle } from './lifecycle';
 import { createFrameHandler } from './frames';
@@ -86,6 +87,9 @@ export function createSession(runtime: RuntimeState, exec: Executions, lifecycle
     }
     const savedLimits = resume && run.progress ? { tokenBudget: run.progress.tokenBudget, timeLimitMinutes: (run.progress.deadline - run.started) / 60_000 } : {};
     const settings = { ...store.settings(), ...savedLimits, ...(run.configuration ?? {}) };
+    const modelRecovery = ticket.execution?.model === undefined
+      ? 'Choose an available model in Settings or override it under this ticket’s Execution tab, then retry.'
+      : 'Choose an available model under this ticket’s Execution tab, then retry.';
     // Missing snapshots predate selectable modes and always used pstack.
     const engineeringMode = runEngineeringMode(run.configuration);
     const engineeringInstructions = engineeringMode === 'pstack' ? PSTACK_ENGINEERING : STANDARD_ENGINEERING;
@@ -161,7 +165,7 @@ export function createSession(runtime: RuntimeState, exec: Executions, lifecycle
       }
       if (!resume && settings.model.includes('/')) {
         const selected = object(state.model);
-        if (`${selected.provider}/${selected.id}` !== settings.model) throw new Error('OMP did not activate the exact configured provider/model; refusing execution');
+        if (`${selected.provider}/${selected.id}` !== settings.model) throw new Error(`OMP did not activate the exact requested model "${settings.model}". No ticket prompt was sent. ${modelRecovery}`);
       }
       run.sessionId = state.sessionId;
       run.sessionFile = state.sessionFile;
@@ -322,8 +326,13 @@ export function createSession(runtime: RuntimeState, exec: Executions, lifecycle
     } catch (error) {
       execution.setup = false;
       execution.initializedResolve();
-      if (continuing) throw error;
-      await stop(execution, 'failed', redact(errorMessage(error)));
+      const message = errorMessage(error);
+      // --model uses the real execution profile (including custom models). A restricted picker miss is not proof of unavailability here.
+      const rejectedModel = !resume && settings.model && !execution.rpc && message === 'OMP exited before ready'
+        && stripVTControlCharacters(execution.conversation.text('system', 'stderr') ?? '').includes(`Model "${settings.model}" not found`);
+      const failure = rejectedModel ? `OMP model "${settings.model}" is unavailable. No ticket prompt was sent. ${modelRecovery}` : message;
+      if (continuing) throw rejectedModel ? new Error(failure) : error;
+      await stop(execution, 'failed', failure);
     } finally {
       execution.setup = false;
       execution.initializedResolve();

@@ -89,7 +89,7 @@ export async function checkOmpMajor(executable: string, cwd: string, env: NodeJS
 export const privateArgs = (directory: string) => ['--mode', 'rpc', '--no-ui', '--no-tools', '--no-extensions', '--no-skills', '--no-rules', '--no-lsp', '--no-pty', '--no-title', '--no-prewalk', '--session-dir', join(directory, 'sessions')];
 let discoveries = 0;
 
-export async function discoverExecutionModels(executable: string, requested: string): Promise<{ models: DraftSnapshot['models']; model: string; thinkingLevels: string[] }> {
+export async function discoverExecutionModels(executable: string, requested: string, { allowMissing = false } = {}): Promise<{ models: DraftSnapshot['models']; model: string; thinkingLevels: string[] }> {
   if (discoveries >= MAX_DISCOVERIES) throw new HttpError(429, 'Too many model discovery requests; wait for an existing request to finish');
   discoveries++;
   let directory = ''; let rpc: RpcProcess | undefined; let pid: number | undefined; let expired = false;
@@ -124,13 +124,16 @@ export async function discoverExecutionModels(executable: string, requested: str
         || /\p{Cc}/u.test(item.provider + item.id)) throw new Error('Invalid model metadata');
       return { provider: item.provider, id: item.id, name: typeof item.name === 'string' ? item.name.slice(0, 200) : item.id, images: Array.isArray(item.input) && item.input.includes('image') };
     });
-    if (requested) {
-      const selected = models.find(item => `${item.provider}/${item.id}` === requested);
-      if (!selected) throw new HttpError(400, 'Selected model is not available from OMP; choose an enumerated provider/model');
-      await rpc.command('set_model', { provider: selected.provider, modelId: selected.id }, 5000);
-    }
+    const requestedModel = requested ? models.find(item => `${item.provider}/${item.id}` === requested) : undefined;
+    if (requestedModel) await rpc.command('set_model', { provider: requestedModel.provider, modelId: requestedModel.id }, 5000);
     const state = await rpc.command('get_state', {}, 5000);
     if (!Array.isArray(state.dumpTools) || state.dumpTools.length || state.goal) throw new Error('Unexpected discovery capabilities');
+    if (expired) throw new Error('Discovery deadline exceeded');
+    if (requested && !requestedModel) {
+      if (!allowMissing) throw new HttpError(400, 'Selected model is not available from OMP; choose an enumerated provider/model');
+      // Keep alternatives available without presenting the discovery process's default as the user's choice.
+      return { models, model: '', thinkingLevels: [] };
+    }
     const current = object(state.model);
     const selected = models.find(item => item.provider === current.provider && item.id === current.id);
     const model = selected ? `${selected.provider}/${selected.id}` : '';
