@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Select } from 'antd';
-import { ArrowLeftIcon, PlusIcon } from '@phosphor-icons/react';
+import { ArrowLeftIcon, FolderPlusIcon, PlusIcon } from '@phosphor-icons/react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import Status from '../../components/Status';
 import TicketEditor from '../tickets/TicketEditor';
 import RunPanel from '../runs/RunPanel';
+import FolderPicker from '../workspace/FolderPicker';
 import { WorkspaceHandoff } from '../workspace/Workspace';
 import { useWorkspaceActions, type WorkspaceProps } from '../workspace/useWorkspaceActions';
 import TaskComposer from './TaskComposer';
@@ -16,6 +17,7 @@ export default function AgentWorkspace(props: WorkspaceProps) {
   const { repoId, ticketId } = useParams();
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
+  const [picking, setPicking] = useState(false);
   const requestId = search.get('request');
   const composing = search.has('new');
   const selected = !!(ticketId || requestId || composing);
@@ -31,14 +33,19 @@ export default function AgentWorkspace(props: WorkspaceProps) {
   const pending = requests.filter(item => (!repoId || item.repoId === repoId) && item.state !== 'published');
   const listPath = agentPath(repoId);
   const pane = useRef<HTMLElement>(null);
+  const addProject = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     pane.current?.closest('main')?.scrollTo({ top: 0 });
     if (selected) pane.current?.focus({ preventScroll: true });
   }, [repoId, ticketId, requestId, selected]);
 
-  if (!snapshot.repos.length) return <section className="panel"><h1>Tasks</h1><p>Add a project before submitting work.</p><Link to="/projects/new">Add project</Link></section>;
   if ((repoId && !repo) || (ticketId && !row) || (requestId && !request)) return <section className="panel"><h1>Task unavailable</h1><Link to="/agent">Back to tasks</Link></section>;
   if (request?.state === 'published' && request.tickets.length === 1) return <Navigate replace to={agentPath(repoId, request.tickets[0])} />;
+
+  function closePicker() {
+    setPicking(false);
+    requestAnimationFrame(() => addProject.current?.focus());
+  }
 
   function group(label: string) {
     const tasks = rows.filter(item => item.group === label);
@@ -59,9 +66,12 @@ export default function AgentWorkspace(props: WorkspaceProps) {
     {modalContext}{toastContext}
     <header className="section-heading"><h1>Tasks</h1><div className="toolbar">
       {selected && <Button className="task-back" icon={<ArrowLeftIcon size={16} aria-hidden="true" />} onClick={() => void navigate(listPath)}>Back to tasks</Button>}
-      <Select aria-label="Project" value={repoId ?? ''} onChange={value => void navigate(agentPath(value) + (composing ? '?new' : ''))} options={[{ value: '', label: 'All projects' }, ...snapshot.repos.map(project => ({ value: project.id, label: project.name }))]} />
-      {!composing && <Button className={selected ? '' : 'task-mobile-new'} icon={<PlusIcon size={16} aria-hidden="true" />} onClick={() => void navigate(`${listPath}?new`)}>New task</Button>}
+      {!!snapshot.repos.length && <Select aria-label="Project" value={repoId ?? ''} onChange={value => void navigate(agentPath(value) + (composing ? '?new' : ''))} options={[{ value: '', label: 'All projects' }, ...snapshot.repos.map(project => ({ value: project.id, label: project.name }))]} />}
+      <Button ref={addProject} icon={<FolderPlusIcon size={16} aria-hidden="true" />} onClick={() => setPicking(true)}>Add project</Button>
+      {!!snapshot.repos.length && !composing && <Button className={selected ? '' : 'task-mobile-new'} icon={<PlusIcon size={16} aria-hidden="true" />} onClick={() => void navigate(`${listPath}?new`)}>New task</Button>}
     </div></header>
+    {picking && <FolderPicker api={api} execute={execute} busy={busy} onClose={closePicker} onRegistered={closePicker} />}
+    {!snapshot.repos.length ? <p className="panel">Add a project before submitting work.</p> : <>
     {snapshot.settings.paused && <p className="warning-text">New starts are paused globally. <Link to="/">Open scheduler controls</Link></p>}
     <div className="task-layout">
       <nav className="task-list" aria-label="Task list">
@@ -80,5 +90,6 @@ export default function AgentWorkspace(props: WorkspaceProps) {
         </>}
       </section>
     </div>
+    </>}
   </div>;
 }
