@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { BatchOperation, BatchReview, ProposalSet, TaskProposal } from '../../shared/agent-workspace-contracts';
 import type { Repo, Store } from '../../shared/contracts';
+import type { TaskRequestRecord } from '../../shared/task-request';
 import { database, digest, getBlob, putBlob, token } from '../store';
 import { validateTaskExtraction } from '../drafting/task-extraction';
 import { atomicPublish, attachmentReferences, batchInactive, batchReserved, MAX_ATTACHMENT, MAX_MARKDOWN, readSafe, readTicket, reconcileTickets, safePath, serializeWrite, validTicketId, validateCompleteTicket } from './tickets';
@@ -77,7 +78,7 @@ function externalGraph(store: Store, repo: Repo, tickets: BatchOperation['ticket
 }
 const ticketFiles = (store: Store, ticket: BatchOperation['tickets'][number]) => (ticket.files ?? []).map(file => ({ name: file.name, bytes: getBlob(store, file.hash) }));
 export function payloadHash(op: BatchOperation): string {
-  return digest(JSON.stringify({ id: op.id, repoId: op.repoId, repoPath: op.repoPath, rootIdentity: op.rootIdentity, workspaceId: op.workspaceId, reviewId: op.reviewId, reviewVersion: op.reviewVersion, workspaceVersion: op.workspaceVersion, sourcePlanRevisionId: op.sourcePlanRevisionId, mode: op.mode, expires: op.expires, acknowledgeStalePlan: op.acknowledgeStalePlan, ...(op.creationHold ? { creationHold: true } : {}), externalRevisions: op.externalRevisions, tickets: op.tickets.map(({ key, id, markdown, dependencies, files }) => ({ key, id, markdown, dependencies, ...(files?.length ? { files } : {}) })) }));
+  return digest(JSON.stringify({ id: op.id, repoId: op.repoId, repoPath: op.repoPath, rootIdentity: op.rootIdentity, workspaceId: op.workspaceId, reviewId: op.reviewId, reviewVersion: op.reviewVersion, workspaceVersion: op.workspaceVersion, sourcePlanRevisionId: op.sourcePlanRevisionId, mode: op.mode, expires: op.expires, acknowledgeStalePlan: op.acknowledgeStalePlan, ...(op.creationHold ? { creationHold: true } : {}), ...(op.request ? { request: op.request } : {}), externalRevisions: op.externalRevisions, tickets: op.tickets.map(({ key, id, markdown, dependencies, files }) => ({ key, id, markdown, dependencies, ...(files?.length ? { files } : {}) })) }));
 }
 function validateJournal(store: Store, op: BatchOperation): void {
   if (!op.rootIdentity || ![op.rootIdentity.dev, op.rootIdentity.ino, op.rootIdentity.birthtimeMs].every(value => typeof value === 'number' && Number.isFinite(value) && value > 0)) throw new HttpError(409, 'Repository root identity was not recorded; inspect the legacy publication and request a new review');
@@ -96,11 +97,16 @@ async function checkRootIdentity(repo: Repo, expected: NonNullable<BatchOperatio
   const info = await lstat(repo.path);
   if (!info.isDirectory() || info.dev !== expected.dev || info.ino !== expected.ino || info.birthtimeMs !== expected.birthtimeMs) throw new HttpError(409, 'Repository root identity changed; restore the reviewed repository before recovery');
 }
-export function previewBatch(store: Store, repo: Repo, id: string, input: Record<string, unknown>, automatic?: { responseIndex: number; set: ProposalSet; uploads: { name: string; hash: string }[] }): Promise<BatchOperation> {
+type GeneratedBatch = { responseIndex: number; set: ProposalSet; uploads: { name: string; hash: string }[] } | { request: TaskRequestRecord; proposals: TaskProposal[] };
+
+export function previewBatch(store: Store, repo: Repo, id: string, input: Record<string, unknown>, generated?: GeneratedBatch): Promise<BatchOperation> {
   return serializeWrite(store, async () => {
     await reconcileTickets(store, true);
-    const automaticReview: BatchReview | undefined = automatic && { id: crypto.randomUUID(), version: 1, proposalSetId: automatic.set.id, proposals: automatic.set.payload.proposals, selectedKeys: automatic.set.payload.proposals.map(proposal => proposal.key), updatedAt: Date.now() };
-    const { review, set } = automatic ? { review: automaticReview!, set: automatic.set } : checkReview(store, repo, id, input);
+    const automatic = generated && 'responseIndex' in generated ? generated : undefined;
+    const request = generated && 'request' in generated ? generated.request : undefined;
+    const saved = generated ? undefined : checkReview(store, repo, id, input);
+    const proposals = generated ? ('proposals' in generated ? generated.proposals : generated.set.payload.proposals) : saved!.review.proposals;
+    const selectedKeys = saved?.review.selectedKeys ?? proposals.map(proposal => proposal.key);
     const base = join(repo.path, '.omp-backlog', 'tickets');
     const root = await lstat(repo.path);
     if (!root.isDirectory() || !root.birthtimeMs || !root.dev || !root.ino) throw new HttpError(409, 'Repository root identity cannot be recorded safely');
@@ -108,7 +114,7 @@ export function previewBatch(store: Store, repo: Repo, id: string, input: Record
     await safePath(repo.path, base, true);
     let entries: string[] = [];
     try { entries = await readdir(base); } catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error; }
-    if (!automatic) checkReview(store, repo, id, input);
+    if (!generated) checkReview(store, repo, id, input);
     const latest = store.get('repos', repo.id);
     database(store).query("UPDATE records SET value=json_set(value,'$.invalidated',json('true'),'$.compacted',json('true'),'$.tickets',json('[]')) WHERE kind='batchOperations' AND id IN (SELECT DISTINCT operation_id FROM batch_reservations WHERE state='prepared' AND expires<=? LIMIT 128)").run(Date.now());
     const activePreviews = database(store).query<{ count: number }, [string, string, number]>("SELECT count(DISTINCT r.operation_id) AS count FROM batch_reservations r JOIN records x ON x.kind='batchOperations' AND x.id=r.operation_id WHERE r.repo_path=? AND json_extract(x.value,'$.workspaceId')=? AND (r.state IN ('publishing','blocked') OR (r.state='prepared' AND r.expires>?))").get(repo.path, id, Date.now());
@@ -117,19 +123,19 @@ export function previewBatch(store: Store, repo: Repo, id: string, input: Record
     const used = new Set(entries);
     for (const ticket of store.list('tickets')) if (ticket.repoId === repo.id && !ticket.removed) used.add(ticket.id);
     const ids = new Map<string, string>(); let number = 1;
-    for (const key of review.selectedKeys) {
+    for (const key of selectedKeys) {
       let candidate: string;
       do { if (number > 99999999) throw new HttpError(409, 'No ticket IDs available'); candidate = `T${String(number++).padStart(3, '0')}`; } while (used.has(candidate) || batchReserved(store, repo, candidate));
       used.add(candidate); ids.set(key, candidate);
     }
-    for (const proposal of review.proposals.filter(item => review.selectedKeys.includes(item.key))) for (const dependency of proposal.dependsOn) {
+    for (const proposal of proposals.filter(item => selectedKeys.includes(item.key))) for (const dependency of proposal.dependsOn) {
       if (/^T[0-9]{3,8}$/.test(dependency)) {
         const existing = store.get('tickets', `${repo.id}/${dependency}`);
         if (!existing || existing.removed || existing.error || batchInactive(store, repo.path, dependency)) throw new HttpError(409, `Existing dependency ${dependency} is missing or invalid`);
       }
     }
-    const tickets = review.selectedKeys.map(key => {
-      const proposal = review.proposals.find(item => item.key === key)!;
+    const tickets = selectedKeys.map(key => {
+      const proposal = proposals.find(item => item.key === key)!;
       const dependencies = proposal.dependsOn.map(dependency => ids.get(dependency) ?? dependency);
       const title = proposal.title.replace(/[\r\n]/g, ' ').replace(/["']/g, '');
       const attachments = automatic?.uploads.map(file => `- [Conversation attachment: ${file.name}](attachments/${encodeURIComponent(file.name)})`).join('\n');
@@ -142,18 +148,33 @@ export function previewBatch(store: Store, repo: Repo, id: string, input: Record
       validateCompleteTicket(markdown, files.map(file => ({ name: file.name, bytes: getBlob(store, file.hash) })));
       return { key, id: ids.get(key)!, markdown, dependencies, ...(files.length ? { files } : {}) };
     });
-    const operation: BatchOperation = { id: token(), repoId: repo.id, repoPath: repo.path, rootIdentity, workspaceId: id, reviewId: review.id, reviewVersion: review.version, proposalSetId: set.id, workspaceVersion: input.version as number, sourcePlanRevisionId: set.sourcePlanRevisionId, payloadHash: '', externalRevisions: externalGraph(store, repo, tickets), mode: latest.mode, expires: Date.now() + 600000, acknowledgeStalePlan: input.acknowledgeStalePlan as boolean, ...(automatic ? { creationHold: true } : {}), state: 'prepared', tickets };
-    if (automatic) operation.state = 'blocked';
+    const origin = request ? {
+      request: { id: request.id, intent: request.intent, mode: request.mode, modeVersion: request.modeVersion, attempt: request.attempt },
+    } : {
+      workspaceId: id, reviewId: saved?.review.id ?? crypto.randomUUID(), reviewVersion: saved?.review.version ?? 1,
+      proposalSetId: (automatic?.set ?? saved!.set).id, workspaceVersion: input.version as number,
+      sourcePlanRevisionId: (automatic?.set ?? saved!.set).sourcePlanRevisionId, acknowledgeStalePlan: input.acknowledgeStalePlan as boolean,
+    };
+    const operation: BatchOperation = {
+      ...origin, id: token(), repoId: repo.id, repoPath: repo.path, rootIdentity, payloadHash: '',
+      externalRevisions: externalGraph(store, repo, tickets), mode: request?.mode ?? latest.mode, expires: Date.now() + 600000,
+      ...(automatic ? { creationHold: true } : {}), state: request ? 'publishing' : automatic ? 'blocked' : 'prepared', tickets,
+    };
     await checkRootIdentity(repo, rootIdentity);
     operation.payloadHash = payloadHash(operation);
     store.transaction(() => {
       store.save('batchOperations', operation);
-      if (automatic) {
+      if (request) {
+        const current = store.get('taskRequests', request.id);
+        if (!current || current.repoId !== repo.id || current.repoPath !== repo.path || current.state !== 'preparing' || current.publicationId || current.attempt !== request.attempt || current.intent !== request.intent || current.mode !== request.mode || (current.modeVersion ?? 0) !== (request.modeVersion ?? 0)) throw new HttpError(409, 'Request changed before publication');
+        current.state = 'publishing'; current.publicationId = operation.id; current.tickets = tickets.map(ticket => ticket.id);
+        store.save('taskRequests', current);
+      } else if (automatic) {
         const value = workspace(store, repo, id);
         const response = value.responseOperations?.find(item => item.responseIndex === automatic.responseIndex);
         if (!response || response.state !== 'generating' || response.publicationId) throw new HttpError(409, 'Response operation changed before publication');
         response.publicationId = operation.id; response.state = 'publishing';
-        response.tickets = tickets.map(({ key, id: ticketId }) => ({ key, id: ticketId, title: review.proposals.find(proposal => proposal.key === key)!.title }));
+        response.tickets = tickets.map(({ key, id: ticketId }) => ({ key, id: ticketId, title: proposals.find(proposal => proposal.key === key)!.title }));
         store.save('agentWorkspaces', value);
       }
     });
@@ -162,10 +183,11 @@ export function previewBatch(store: Store, repo: Repo, id: string, input: Record
 }
 export function operationFor(store: Store, repo: Repo, workspaceId: string, confirmation: string): BatchOperation {
   const operation = store.get('batchOperations', confirmation);
-  if (!operation || operation.repoId !== repo.id || operation.repoPath !== repo.path || operation.workspaceId !== workspaceId) throw new HttpError(404, 'Batch operation not found');
+  if (!operation || operation.request || operation.repoId !== repo.id || operation.repoPath !== repo.path || operation.workspaceId !== workspaceId) throw new HttpError(404, 'Batch operation not found');
   return operation;
 }
 export function publicOperation(operation: BatchOperation, store: Store) {
+  if (operation.request) throw new HttpError(404, 'Workspace publication not found');
   const source = store.get('agentWorkspaces', operation.workspaceId);
   const review = source?.repoId === operation.repoId && source.repoPath === operation.repoPath ? source.batchReview : null;
   const proposalSetId = operation.proposalSetId ?? (review?.id === operation.reviewId ? review.proposalSetId : null);
@@ -173,7 +195,7 @@ export function publicOperation(operation: BatchOperation, store: Store) {
 }
 
 export function ticketPublications(store: Store, repo: Repo, ticketId: string) {
-  const rows = database(store).query<{ value: string }, [string, string, string]>("SELECT value FROM records WHERE kind='batchOperations' AND json_extract(value,'$.state')='complete' AND json_extract(value,'$.repoId')=? AND json_extract(value,'$.repoPath')=? AND EXISTS (SELECT 1 FROM json_each(records.value,'$.tickets') item WHERE json_extract(item.value,'$.id')=?) ORDER BY rowid DESC").all(repo.id, repo.path, ticketId);
+  const rows = database(store).query<{ value: string }, [string, string, string]>("SELECT value FROM records WHERE kind='batchOperations' AND json_extract(value,'$.request') IS NULL AND json_extract(value,'$.state')='complete' AND json_extract(value,'$.repoId')=? AND json_extract(value,'$.repoPath')=? AND EXISTS (SELECT 1 FROM json_each(records.value,'$.tickets') item WHERE json_extract(item.value,'$.id')=?) ORDER BY rowid DESC").all(repo.id, repo.path, ticketId);
   return rows.map(row => {
     const operation = publicOperation(JSON.parse(row.value) as BatchOperation, store);
     const ticket = operation.tickets.find(item => item.id === ticketId)!;
@@ -233,7 +255,7 @@ async function inspectOperation(store: Store, repo: Repo, op: BatchOperation) {
   if (op.state !== 'publishing' && op.state !== 'blocked') reasons.push('Only an interrupted or blocked publication can be recovered');
   try { validateJournal(store, op); } catch (error) { return { confirmation: op.id, state: op.state, safeToResume: false, reasons: [error instanceof Error ? error.message : 'Publication journal is invalid'], tickets: [] }; }
   const latest = store.get('repos', repo.id);
-  if (!latest || latest.path !== op.repoPath || latest.mode !== op.mode) reasons.push('Project path or execution mode changed');
+  if (!latest || latest.path !== op.repoPath || (!op.request && latest.mode !== op.mode)) reasons.push('Project path or execution mode changed');
   try { await checkRootIdentity(repo, op.rootIdentity!); }
   catch { reasons.push('Repository root identity changed or cannot be inspected; restore the reviewed repository'); }
   try {
@@ -268,17 +290,18 @@ export function inspectBatch(store: Store, repo: Repo, workspaceId: string, conf
 export function recoverBatch(store: Store, repo: Repo, workspaceId: string, confirmation: string, fault?: (stage: string) => void) {
   return publishBatch(store, repo, workspaceId, confirmation, fault, true);
 }
-export function publishBatch(store: Store, repo: Repo, workspaceId: string, confirmation: string, fault?: (stage: string) => void, recovery = false): Promise<BatchOperation> {
+export function publishBatch(store: Store, repo: Repo, workspaceId: string, confirmation: string, fault?: (stage: string) => void, recovery = false, requestId?: string): Promise<BatchOperation> {
   return serializeWrite(store, async () => {
-    const op = operationFor(store, repo, workspaceId, confirmation);
+    const op = requestId ? store.get('batchOperations', confirmation) : operationFor(store, repo, workspaceId, confirmation);
+    if (!op || op.repoId !== repo.id || op.repoPath !== repo.path || (requestId && op.request?.id !== requestId)) throw new HttpError(404, 'Batch operation not found');
     let injecting = false;
     const checkpoint = (stage: string) => { if (fault) { injecting = true; fault(stage); injecting = false; } };
     const checkAuthority = () => {
       validateJournal(store, op);
       if (JSON.stringify(externalGraph(store, repo, op.tickets)) !== JSON.stringify(op.externalRevisions)) throw new HttpError(409, 'An existing dependency changed since preview');
-      if (op.state === 'prepared' && !op.creationHold) checkReview(store, repo, workspaceId, { version: op.workspaceVersion, reviewId: op.reviewId, reviewVersion: op.reviewVersion, acknowledgeStalePlan: op.acknowledgeStalePlan });
+      if (op.state === 'prepared' && !op.creationHold && !op.request) checkReview(store, repo, workspaceId, { version: op.workspaceVersion, reviewId: op.reviewId, reviewVersion: op.reviewVersion, acknowledgeStalePlan: op.acknowledgeStalePlan });
       const latest = store.get('repos', repo.id);
-      if (!latest || latest.path !== repo.path || latest.mode !== op.mode) throw new HttpError(409, 'Reviewed workspace or project mode changed');
+      if (!latest || latest.path !== repo.path || (!op.request && latest.mode !== op.mode)) throw new HttpError(409, 'Reviewed workspace or project mode changed');
     };
     if (op.state === 'complete') return op;
     if (op.state === 'prepared' && (op.invalidated || op.expires <= Date.now())) {
@@ -385,10 +408,20 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
       checkAuthority();
       const completed = { ...op, state: 'complete' as const, compacted: true, tickets: op.tickets.map(ticket => ({ key: ticket.key, id: ticket.id, dependencies: ticket.dependencies, revision: validateCompleteTicket(ticket.markdown, ticketFiles(store, ticket)).revision, markdown: '' })) };
       store.transaction(() => {
-        if (op.creationHold) for (const ticket of op.tickets) {
+        const request = op.request && store.get('taskRequests', op.request.id);
+        if (op.request && (!request || request.repoId !== repo.id || request.repoPath !== repo.path || request.publicationId !== op.id || request.state !== 'publishing' || request.attempt !== op.request.attempt || JSON.stringify(request.tickets) !== JSON.stringify(op.tickets.map(ticket => ticket.id)))) throw new HttpError(409, 'Request changed before activation');
+        const latest = store.get('repos', repo.id);
+        const release = !!op.request && request?.intent === 'delegate' && op.request.intent === 'delegate' && request.mode === 'automatic' && op.request.mode === 'automatic' && (request.modeVersion ?? 0) === op.request.modeVersion && latest?.path === repo.path && latest.mode === 'automatic' && (latest.modeVersion ?? 0) === op.request.modeVersion;
+        if (!release) for (const ticket of op.tickets) {
           const current = store.get('tickets', `${repo.id}/${ticket.id}`);
           if (!current) throw new Error('Published ticket disappeared before activation');
           current.creationHold = true; store.save('tickets', current);
+        }
+        if (request) {
+          completed.released = release;
+          request.state = 'published';
+          delete request.context;
+          store.save('taskRequests', request);
         }
         store.save('batchOperations', completed);
       });
@@ -401,6 +434,17 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
     }
   });
 }
+export async function publishRequestBatch(store: Store, repo: Repo, request: TaskRequestRecord, proposals: TaskProposal[], fault?: (stage: string) => void): Promise<BatchOperation> {
+  const op = await previewBatch(store, repo, request.id, {}, { request, proposals });
+  return publishBatch(store, repo, '', op.id, fault, true, request.id);
+}
+
+export function recoverRequestBatch(store: Store, repo: Repo, request: TaskRequestRecord, fault?: (stage: string) => void): Promise<BatchOperation> {
+  const current = store.get('taskRequests', request.id);
+  if (!current || current.repoId !== repo.id || current.repoPath !== repo.path || current.state !== 'publishing' || !current.publicationId || current.publicationId !== request.publicationId) throw new HttpError(409, 'Request has no publication to recover');
+  return publishBatch(store, repo, '', current.publicationId, fault, true, current.id);
+}
+
 
 /**
  * Move upload bytes that older records kept inline as base64 into the blob table, once at startup.

@@ -11,7 +11,8 @@ import { MAX_ATTACHMENTS_TOTAL } from '../tickets/tickets';
 import { HttpError, json } from '../http/http';
 import { researchRepository } from './agent-research';
 import { inspectBatch, operationFor, publicOperation, recoverBatch } from '../tickets/batch-publication';
-import { acceptResponseOperation, activeResponseOwner, responseOperations } from './response-operations';
+import { acceptResponseOperation, responseOperations } from './response-operations';
+import { activeRequestOwner } from './request-extraction';
 
 export const WORKSPACE_LIMITS = { perRepo: 16, global: 64, revisions: 32, editorBytes: 256 * 1024, planBytes: 32 * 1024, historyBytes: 512 * 1024, messages: 128, turns: 64, contextBytes: 64 * 1024, contextMessages: 12 } as const;
 const live = new Map<string, { store: Store; draftId: string }>();
@@ -156,7 +157,7 @@ export async function assertWorkspaceOwners(store: Store): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   for (const entry of await readdir(directory)) {
     if (!entry.endsWith('.json')) continue;
-    if (activeResponseOwner(store, entry)) continue;
+    if (activeRequestOwner(store, entry)) continue;
     const id = entry.slice(0, -5);
     const binding = live.get(keyFor(store, id));
     if (binding?.store === store) continue;

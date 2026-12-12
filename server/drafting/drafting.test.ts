@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Repo, Store } from '../../shared/contracts';
 import type { DraftPreparation, DraftSnapshot } from '../../shared/drafting-contracts';
-import { closeDrafts, createWorkspaceDraft, generateIsolatedDraft, handleDraftRequest } from './drafting';
+import { closeDrafts, createWorkspaceDraft, generateIsolatedDraft, handleDraftRequest, prepareRequestContext } from './drafting';
 import { discoverExecutionModels } from '../runtime/omp-profile';
 import { resolveDraftReference } from '../tickets/completions';
 import { closeStore, createStore } from '../store';
@@ -325,5 +325,18 @@ test('isolated generation uses a fresh native conversation and exact selection',
   await fixture(async ({ repo, store }) => {
     const answer = await generateIsolatedDraft(store, repo, { message: 'Frozen source only', model: { provider: 'fixture', id: 'text' }, thinking: 'off', spawned: async () => {}, stopped: async () => {} });
     expect(answer).toContain('Partial turn 1.');
+  });
+});
+
+test('request context freezes safe references and rejects unavailable or unsupported files', async () => {
+  await fixture(async ({ repo, store }) => {
+    await writeFile(join(repo.path, 'input.txt'), 'original contents');
+    const context = await prepareRequestContext(store, repo, 'Use @input.txt');
+    await writeFile(join(repo.path, 'input.txt'), 'changed contents');
+    expect(context.message).toContain('original contents');
+    expect(context.message).not.toContain('changed contents');
+    await expect(prepareRequestContext(store, repo, 'Use @missing.txt')).rejects.toThrow();
+    await writeFile(join(repo.path, 'input.pdf'), 'document');
+    await expect(prepareRequestContext(store, repo, 'Use @input.pdf')).rejects.toThrow();
   });
 });

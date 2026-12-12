@@ -7,6 +7,9 @@ import type { Snapshot } from '../../shared/contracts';
 import plan from '../../PLAN.md?raw';
 import MarkdownPreview from '../components/MarkdownPreview';
 import Workspace from '../features/workspace/Workspace';
+import AgentWorkspace from '../features/agent-workspace/AgentWorkspace';
+import ViewSwitch, { agentPath } from '../features/agent-workspace/ViewSwitch';
+import { DialogDrafts } from '../features/runs/DialogForm';
 import useRunAlerts from './useRunAlerts';
 import { sendRequest, type RequestApi } from '../lib/http';
 import { isThemeMode, themeModes, themes } from './themes';
@@ -22,9 +25,16 @@ export default function App() {
   const { repoId, ticketId, runId } = useParams();
   const currentLocation = useRef<HTMLSpanElement>(null);
   const screens = Grid.useBreakpoint();
-  const view = pathname === '/plan' ? 'plan' : pathname === '/settings' ? 'settings' : 'workspace';
+  const agent = pathname === '/agent' || (!!repoId && pathname.startsWith('/agent/'));
+  const view = agent ? 'agent' : pathname === '/plan' ? 'plan' : pathname === '/settings' ? 'settings' : 'workspace';
   const [session, setSession] = useState<Session>();
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [dialogDrafts] = useState(() => new Map<string, string | Record<string, string | string[]>>());
+  useEffect(() => {
+    for (const key of dialogDrafts.keys()) {
+      if (!session?.authenticated || !snapshot?.runs.some(run => run.dialog && `${run.id}/${run.dialog.id}` === key)) dialogDrafts.delete(key);
+    }
+  }, [session?.authenticated, snapshot, dialogDrafts]);
   const alerts = useRunAlerts(session?.authenticated ? snapshot : undefined);
   const [connection, setConnection] = useState('Connecting');
   const [error, setError] = useState('');
@@ -75,12 +85,16 @@ export default function App() {
   // Every store write sends a change event; coalescing keeps bursts and action refreshes to at most one follow-up fetch.
   const loadSnapshot = useCallback(async () => {
     const sequence = ++refreshSequence.current;
-    const next = await api<Snapshot>('/api/state');
+    const path = window.location.pathname;
+    const next = await api<Snapshot>(path === '/agent' || path.startsWith('/agent/') ? '/api/state?view=agent' : '/api/state');
     if (sequence === refreshSequence.current) setSnapshot(next);
   }, [api]);
   const coalescedRefresh = useRef<(() => Promise<void>) | null>(null);
   // loadSnapshot is stable because api is, so one coalescer serves the whole session.
   const refresh = useCallback(() => (coalescedRefresh.current ??= coalesce(loadSnapshot))(), [loadSnapshot]);
+  useEffect(() => {
+    if (agent && session?.authenticated && snapshot && !snapshot.taskRequests) void refresh().catch(cause => setError(errorMessage(cause)));
+  }, [agent, session?.authenticated, snapshot, refresh]);
 
   useEffect(() => {
     let active = true;
@@ -139,8 +153,8 @@ export default function App() {
 
   const run = snapshot?.runs.find(item => item.id === runId);
   const project = snapshot?.repos.find(item => item.id === (repoId ?? run?.repoId));
-  const projectPath = project ? `/projects/${encodeURIComponent(project.id)}` : undefined;
-  const trail: { title: string; to?: string }[] = [{ title: 'Projects', to: '/' }];
+  const projectPath = project ? agent ? agentPath(project.id) : `/projects/${encodeURIComponent(project.id)}` : undefined;
+  const trail: { title: string; to?: string }[] = [agent ? { title: 'Tasks', to: '/agent' } : { title: 'Projects', to: '/' }];
   if (project) trail.push({ title: project.name, to: projectPath });
   if (pathname === '/settings') trail.push({ title: 'Settings' });
   else if (pathname === '/plan') trail.push({ title: 'Implementation plan' });
@@ -153,7 +167,7 @@ export default function App() {
     if (run && projectPath) trail.push({ title: run.ticketId, to: `${projectPath}/tickets/${encodeURIComponent(run.ticketId)}` });
     trail.push({ title: 'Run details' });
   } else if (repoId && !project) trail.push({ title: 'Project unavailable' });
-  else if (pathname !== '/' && !project) trail.push({ title: 'Page not found' });
+  else if (!agent && pathname !== '/' && !project) trail.push({ title: 'Page not found' });
 
   useEffect(() => {
     const navigation = currentLocation.current?.closest('nav');
@@ -200,6 +214,7 @@ export default function App() {
                   title: index === trail.length - 1 ? <span ref={currentLocation} aria-current="page" title={item.title}>{item.title}</span> : item.to ? <Link to={item.to} title={item.title}>{item.title}</Link> : item.title,
                 }))} />)}
             <div className="toolbar navbar-tools">
+              {session?.authenticated && <ViewSwitch repoId={project?.id} ticketId={ticketId ?? run?.ticketId} runId={run?.id} />}
               {session?.authenticated && <nav className="primary-navigation" aria-label="Workspace navigation"><Link to="/settings" aria-label="Settings" title="Settings" aria-current={view === 'settings' ? 'page' : undefined}><GearSixIcon size={18} aria-hidden="true" /></Link></nav>}
               {session?.authenticated && alerts.enable && <Button aria-label="Notify me when a run needs me" title="Notify me when a run needs me" icon={<BellIcon size={18} aria-hidden="true" />} onClick={alerts.enable} />}
               {session?.authenticated && <><Tag icon={connection === 'Live' ? <BroadcastIcon size={15} aria-hidden="true" /> : <WarningCircleIcon size={15} aria-hidden="true" />} className={`connection ${connection === 'Live' ? 'connected' : 'unavailable'}`} role="status" aria-label={connection} title={connection} /><Button aria-label="Log out" title="Log out" icon={<SignOutIcon size={18} aria-hidden="true" />} onClick={() => void logout()} /></>}
@@ -234,7 +249,10 @@ export default function App() {
                 {!session.configured ? <div className="panel setup-panel"><h2>Create owner account</h2><p>Registration is terminal-only. Run this command from the application directory, then return here.</p><pre><code>bun server/setup.ts</code></pre><Button onClick={() => { void readSession().catch(cause => setError(String(cause))); }}>Check setup again</Button></div>
                   : <form className="panel login-form" onSubmit={event => void login(event)}><h2>Sign in</h2><label htmlFor="username">Username<Input id="username" name="username" autoComplete="username" required autoFocus /></label><label htmlFor="password">Password<Input.Password id="password" name="password" autoComplete="current-password" required /></label><Button type="primary" htmlType="submit" disabled={loggingIn}>{loggingIn ? 'Signing in…' : 'Sign in'}</Button><p className="muted">One owner. Loopback access. No public registration.</p></form>}
               </section>
-              : snapshot ? <Workspace snapshot={snapshot} api={api} refresh={refresh} onError={setError} /> : <div role="status" aria-label="Loading repositories"><Skeleton active={false} paragraph={{ rows: 6 }} /></div>}
+              : snapshot && (!agent || snapshot.taskRequests)
+                ? <DialogDrafts.Provider value={dialogDrafts}>{agent ? <AgentWorkspace snapshot={snapshot} api={api} refresh={refresh} onError={setError} />
+                  : <Workspace snapshot={snapshot} api={api} refresh={refresh} onError={setError} />}</DialogDrafts.Provider>
+                : <div role="status" aria-label="Loading repositories"><Skeleton active={false} paragraph={{ rows: 6 }} /></div>}
           </main>
         </div>
       </div>

@@ -1,6 +1,6 @@
 # Agent-first V2 plan
 
-**Proposed. Not implemented.** V2 replaces the backlog-board point of view with a coding-agent workspace. Tickets remain the durable units of work; automatic execution is a requirement, not a later enhancement. V1 stays available throughout rollout.
+**Implemented as an opt-in workspace.** Classic remains the default for new browsers. Protocol fixtures do not establish live-provider reliability or satisfy the real-use rollout gate.
 
 **Target journey:** Select a project → describe the work → **Delegate task** → Backlog creates tickets and the existing scheduler runs eligible work. On a project already configured for Automatic execution and Autonomous completion, a clear, verifiable request can reach Done with no further clicks. When something needs you, the task row says what and takes you to the decision.
 
@@ -20,7 +20,7 @@
 | Approved tickets only | **Prepare task** saves held Drafts. Approve the exact revision before the scheduler can start it. |
 | Paused | **Prepare task** saves held Drafts. No new runs while paused. Changing the mode alone does not release these holds. |
 
-**This deliberately changes today's Automatic behaviour.** Agent-created batches are currently held even in Automatic mode (`server/tickets/batch-publication.ts`, `creationHold` when `automatic`; notice in `TicketEditor.tsx`). V2 lifts that hold only for a publication whose journaled intent is `delegate` and whose recorded authority is still Automatic at activation. V1's response-bound path keeps holding; every other origin defaults to held.
+Only a **Delegate task** publication with uninterrupted Automatic permission can release generated work. Classic's response-bound creation and Prepare requests publish held drafts.
 
 The backend records the submission intent and the project mode at submission, checks both again before publication activation (reusing the existing project-mode-changed check), and **publishes held** if authority was lost or changed, rather than discarding generated tickets. Held work is released only by approving the exact revision. A reply, a model decision, a V1/V2 switch, or a later mode upgrade never grants missing permission to an earlier request. The scheduler still owns global/project pauses, dependency ordering, capacity, workspace ownership, Git handoff, and admission. Dependents still wait for Done.
 

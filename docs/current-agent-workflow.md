@@ -2,6 +2,14 @@
 
 This guide describes the implemented workflow, not full pstack parity. See [PLAN.md](../PLAN.md#10-planned-execution-loop-improvements) for delivery boundaries and remaining work, and [README.md](../README.md) for setup and navigation.
 
+## Agent view
+
+Choose **Agent** in the header or open `/agent`. The switch remembers the landing view in this browser. Classic remains available for the board, manual tickets, discussion and project settings. Switching does not approve, start or restart work.
+
+Select the project before submitting. **Delegate task** lets eligible work start under existing Automatic permission. **Prepare task** saves held drafts. If the project leaves Automatic during preparation, even temporarily, approve each saved revision separately. Global pauses, workspace checks and dependencies still apply. Human review and Autonomous completion are separate from execution permission.
+
+Select a **Needs you** row to answer, inspect a failure or review evidence. Clarification creates no tickets. After two unresolved replies, add detail in Discuss. Retry after interrupted preparation starts a fresh attempt; Retry publication checks the same batch. In a ticket, **Run → Usage** shows preparation tokens for the whole request when reported, separate from execution.
+
 ## Current CLI compatibility
 
 OMP admission does not gate on a major version or an exact release allowlist. Unreadable version output fails before author, drafting, model-discovery or reviewer RPC startup; a new major requires compatibility review. RPC v2 negotiation, required command responses and restricted tool/goal state must also pass before inference. The reviewer starts without tools or a goal and must expose exactly the three host acceptance tools after registration. Private startup namespaces, disabled executable discovery and existing ownership, accounting, recovery and publication gates remain in place.

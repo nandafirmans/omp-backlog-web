@@ -20,9 +20,10 @@ import { commandText } from '../workspace/completionPolicy';
 
 const encode = encodeURIComponent;
 
-export default function RunPanel({ run, ticket, repo, api, execute, busy, onClose }: { run: RunSummary; ticket?: Ticket; repo?: Repo; api: RequestApi; execute: Execute; busy: boolean; onClose: () => void }) {
+export default function RunPanel({ run, ticket, repo, api, execute, busy, onClose, requestTokens }: { run: RunSummary; ticket?: Ticket; repo?: Repo; api: RequestApi; execute: Execute; busy: boolean; onClose?: () => void; requestTokens?: number }) {
   const section = useRef<HTMLElement>(null);
-  useEffect(() => { section.current?.scrollIntoView({ block: 'start', behavior: 'instant' }); section.current?.focus({ preventScroll: true }); }, [run.id]);
+  const standalone = !!onClose;
+  useEffect(() => { if (standalone) { section.current?.scrollIntoView({ block: 'start', behavior: 'instant' }); section.current?.focus({ preventScroll: true }); } }, [run.id, standalone]);
   const old = !!ticket && run.revision !== ticket.revision;
   const [output, setOutput] = useState<Pick<Run, 'transcript' | 'conversation'>>();
   const [outputError, setOutputError] = useState('');
@@ -36,7 +37,7 @@ export default function RunPanel({ run, ticket, repo, api, execute, busy, onClos
     );
     return () => { active = false; };
   }, [api, run.id, outputKey]);
-  const [view, setView] = useState('transcript');
+  const [view, setView] = useState(!standalone && !isClaimed(run.status) ? 'evidence' : 'transcript');
   const unresolvedSummary = useRef<HTMLElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const firstUnresolved = run.verification?.find(receipt => receipt.outcome !== 'passed');
@@ -54,14 +55,14 @@ export default function RunPanel({ run, ticket, repo, api, execute, busy, onClos
   const hostCommand = hostFailure ? commandText(hostFailure.receipt.argv) : '';
   return <section ref={section} className="panel run-panel" tabIndex={-1} aria-labelledby="run-heading">
     <div className="section-heading run-heading">
-      <div>
+      {standalone ? <div>
         <h1 id="run-heading">Run details</h1>
         {ticket ? <Link className="run-ticket-link" to={`/projects/${encode(run.repoId)}/tickets/${encode(run.ticketId)}`}>{ticket.id} · {ticket.title}</Link> : <p className="run-reference">{repo?.name ?? run.repoId} / {run.ticketId}</p>}
-      </div>
+      </div> : <h3 id="run-heading">Run · {new Date(run.started).toLocaleString()}</h3>}
       <div className="toolbar">
         <Status value={run.status} />
         <RunControls run={run} api={api} execute={execute} busy={busy} />
-        <Button icon={<XIcon size={16} aria-hidden="true" />} onClick={onClose}>Close run</Button>
+        {onClose && <Button icon={<XIcon size={16} aria-hidden="true" />} onClick={onClose}>Close run</Button>}
       </div>
     </div>
     {run.status === 'stopping' && <p className="notice" role="status">Stopping... Waiting for the agent and its child work to actually stop. Completed actions are not rolled back.</p>}
@@ -75,7 +76,7 @@ export default function RunPanel({ run, ticket, repo, api, execute, busy, onClos
     {run.blocker && <details className="blocker-box run-blocker">
       <summary>Blocker and recovery instructions</summary>
       <p>{run.blocker}</p>
-      <Link to={`/projects/${encode(run.repoId)}/tickets/${encode(run.ticketId)}?tab=recovery`}>Open ticket recovery</Link>
+      <Link to={standalone ? `/projects/${encode(run.repoId)}/tickets/${encode(run.ticketId)}?tab=recovery` : '?tab=recovery'}>Open ticket recovery</Link>
     </details>}
     {run.dialog && <DialogForm key={run.dialog.id} dialog={run.dialog} runId={run.id} repoId={run.repoId} api={api} execute={execute} busy={busy} />}
     {run.reviewFeedback && <section className="detail-section"><h3><ChatCircleDotsIcon size={16} aria-hidden="true" />Human change request<Tooltip title="Linked to this run and revision; supplied to the next authorized attempt."><Button type="text" size="small" aria-label="About change requests" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3><pre tabIndex={0}>{run.reviewFeedback.message}</pre></section>}
@@ -104,6 +105,7 @@ export default function RunPanel({ run, ticket, repo, api, execute, busy, onClos
       </div> },
       { key: 'files', label: <span className="icon-heading"><FolderIcon size={16} aria-hidden="true" />Files</span>, children: <section className="detail-section"><h3><FolderIcon size={16} aria-hidden="true" />Changed files<Tooltip title="Recorded workspace changes, not an acceptance decision."><Button type="text" size="small" aria-label="About changed files" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3><pre className="transcript" tabIndex={0}>{run.changedFiles || (repo?.git ? 'No changed-file summary recorded.' : 'Git change tracking unavailable for this workspace.')}</pre></section> },
       { key: 'runtime', label: <span className="icon-heading"><GaugeIcon size={16} aria-hidden="true" />Usage</span>, children: <>
+        {requestTokens !== undefined && <p>Task preparation · {requestTokens.toLocaleString()} tokens across this request</p>}
         <RunUsage run={run} />
         <details className="run-technical-details"><summary>Run identifiers &amp; timing</summary><dl className="run-metadata">
           <div><dt>Run</dt><dd>{run.id}</dd></div>

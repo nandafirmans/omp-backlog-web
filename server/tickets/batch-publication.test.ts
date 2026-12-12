@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentWorkspaceRecord, BatchOperation, TaskProposal } from '../../shared/agent-workspace-contracts';
 import type { Repo, Runtime } from '../../shared/contracts';
-import { inspectBatch, previewBatch, publishBatch, recoverBatch, saveBatchReview } from './batch-publication';
+import type { TaskRequestRecord } from '../../shared/task-request';
+import { inspectBatch, previewBatch, publishBatch, publishRequestBatch, recoverBatch, recoverRequestBatch, saveBatchReview, ticketPublications } from './batch-publication';
 import { createRuntime, eligible } from '../runtime/index';
 import { closeStore, createStore, database, digest } from '../store';
 import { reconcileTickets, writeTicket } from './tickets';
@@ -187,6 +188,8 @@ test('batch reserves IDs, survives restart and publishes once with dependencies'
       expect(op.tickets.every(item => visible.tickets.some(ticket => ticket.id === item.id))).toBe(true);
       const first = store.get('tickets', `repo/${op.tickets[0]!.id}`)!;
       expect(first.approvedRevision).toBeNull();
+      expect(first.creationHold).toBe(true);
+      expect(eligible(store, repo, first)).toBe(false);
       expect((await request(`/api/tickets/repo/${first.id}/action`, { method: 'POST', body: JSON.stringify({ action: 'approve', revision: first.revision, executionVersion: null }) })).status).toBe(200);
       expect(eligible(store, { ...repo, mode: 'approved' }, store.get('tickets', `repo/${first.id}`)!)).toBe(true);
       expect(eligible(store, repo, store.get('tickets', `repo/${op.tickets[0]!.id}`)!)).toBe(true);
@@ -400,5 +403,58 @@ test('batch recovery after multiple renames preserves scope and serializes confi
       expect(replaced).toBe(true);
       expect(store.get('batchOperations', swapped.id)?.state).toBe('blocked');
     } finally { if (replaced) { await rm(repo.path, { recursive: true }); await rename(`${repo.path}-original`, repo.path); } }
+  } finally { closeStore(store); await rm(root, { recursive: true, force: true }); }
+});
+
+test('request publication releases only continuous delegate authority and recovers atomically', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'omp-request-batch-'));
+  let store = createStore(join(root, 'private'));
+  try {
+    const repo: Repo = { id: 'repo', name: 'repo', path: join(root, 'repo'), mode: 'automatic', git: false, lastStarted: 0 };
+    await mkdir(repo.path); store.save('repos', repo);
+    const proposals: TaskProposal[] = [
+      { key: 'task-first', title: 'First', description: 'Why: Needed. Scope: First. Out-of-scope: Second.', acceptanceCriteria: ['First outcome is visible'], verification: ['Inspect first outcome'], dependsOn: [], sourceReferences: [] },
+      { key: 'task-second', title: 'Second', description: 'Why: Needed. Scope: Second. Out-of-scope: First.', acceptanceCriteria: ['Second outcome is visible'], verification: ['Inspect second outcome'], dependsOn: ['task-first'], sourceReferences: [] },
+    ];
+    const request = (id: string, intent: 'delegate' | 'prepare' = 'delegate'): TaskRequestRecord => ({ id, repoId: repo.id, repoPath: repo.path, key: id, prompt: id, intent, mode: 'automatic', modeVersion: store.get('repos', repo.id)?.modeVersion ?? 0, state: 'preparing', attempt: 1, tickets: [], questions: [], replies: [], createdAt: Date.now() });
+    const first = request('first'); store.save('taskRequests', first);
+    const released = await publishRequestBatch(store, repo, first, proposals);
+    expect(store.get('taskRequests', first.id)?.state).toBe('published');
+    expect(store.get('tickets', `repo/${released.tickets[0]!.id}`)?.creationHold).not.toBe(true);
+    expect(ticketPublications(store, repo, released.tickets[0]!.id)).toEqual([]);
+
+    const drift = request('drift'); store.save('taskRequests', drift);
+    const held = await publishRequestBatch(store, repo, drift, proposals, stage => {
+      if (stage === 'before-activation') {
+        store.save('repos', { ...store.get('repos', repo.id)!, mode: 'paused' });
+        store.save('repos', { ...store.get('repos', repo.id)!, mode: 'automatic' });
+      }
+    });
+    expect(held.tickets.every(ticket => store.get('tickets', `repo/${ticket.id}`)?.creationHold)).toBe(true);
+
+    const interrupted = request('interrupted'); store.save('taskRequests', interrupted);
+    await expect(publishRequestBatch(store, repo, interrupted, proposals, stage => { if (stage === 'renamed') throw new Error('restart'); })).rejects.toThrow('restart');
+    const bound = store.get('taskRequests', interrupted.id)!;
+    expect(bound.state).toBe('publishing');
+    expect(bound.tickets).toHaveLength(2);
+    const operation = store.get('batchOperations', bound.publicationId!)!;
+    await reconcileTickets(store, true);
+    const partial = store.get('tickets', `repo/${bound.tickets[0]}`)!;
+    expect(eligible(store, store.get('repos', repo.id)!, partial)).toBe(false);
+    const changed = structuredClone(operation); changed.request!.intent = 'prepare'; store.save('batchOperations', changed);
+    await expect(recoverRequestBatch(store, repo, bound)).rejects.toThrow('payload identity');
+    const changedId = structuredClone(operation); changedId.request!.id = 'other'; store.save('batchOperations', changedId);
+    await expect(recoverRequestBatch(store, repo, bound)).rejects.toMatchObject({ status: 404 });
+    store.save('batchOperations', operation);
+    closeStore(store); store = createStore(join(root, 'private'));
+    store.save('repos', { ...store.get('repos', repo.id)!, mode: 'paused' });
+    store.save('repos', { ...store.get('repos', repo.id)!, mode: 'automatic' });
+    const recovered = await recoverRequestBatch(store, repo, store.get('taskRequests', interrupted.id)!);
+    expect(recovered.tickets.every(ticket => store.get('tickets', `repo/${ticket.id}`)?.creationHold)).toBe(true);
+    expect(store.get('taskRequests', interrupted.id)?.state).toBe('published');
+
+    const prepared = request('prepared', 'prepare'); store.save('taskRequests', prepared);
+    const preparedBatch = await publishRequestBatch(store, repo, prepared, proposals);
+    expect(preparedBatch.tickets.every(ticket => store.get('tickets', `repo/${ticket.id}`)?.creationHold)).toBe(true);
   } finally { closeStore(store); await rm(root, { recursive: true, force: true }); }
 });

@@ -1,6 +1,7 @@
 import type { AgentWorkspaceRecord } from './agent-workspace-contracts';
 import type { BatchOperation } from './agent-workspace-contracts';
 import type { DialogForm } from './form-dialog';
+import type { TaskRequest, TaskRequestRecord } from './task-request';
 
 export type Mode = 'paused' | 'approved' | 'automatic';
 export type EngineeringMode = 'standard' | 'pstack';
@@ -32,7 +33,7 @@ export interface RecoveryHistory {
   hostVerificationId?: string; reviewSessionId?: string; continuation?: string; workPerformed?: string; verificationIds?: string[]; reviewSessionIds?: string[];
 }
 export interface Lifecycle { policy: Extract<CompletionPolicy, { mode: 'autonomous' }>; phase: 'implementing' | 'verifying' | 'reviewing' | 'correcting' | 'recovering' | 'publishing' | 'complete' | 'assistance'; baseline: Candidate; candidate?: Candidate; previousCandidate?: Candidate; leftover?: Candidate; recipeHash: string; corrections: number; recoveries: number; authorSessionId?: string; authorSessionFile?: string; authorFiles?: string[]; authorTokens: number; reviewerTokens?: number; reviewerModel?: string; verification: HostVerification[]; reviews: IndependentReview[]; recoveryHistory?: RecoveryHistory[]; continuation?: string; verificationFloor?: number; reviewFloor?: number; publication?: Publication; exception?: string }
-export interface Repo { id: string; name: string; path: string; git: boolean; mode: Mode; lastStarted: number; completion?: CompletionPolicy; handoff?: { id: string; runId: string | null; detected: number; files: string[]; reason: string; continueTicketId?: string } }
+export interface Repo { id: string; name: string; path: string; git: boolean; mode: Mode; modeVersion?: number; lastStarted: number; completion?: CompletionPolicy; handoff?: { id: string; runId: string | null; detected: number; files: string[]; reason: string; continueTicketId?: string } }
 export interface WorkspaceIdentity { root: string; rootDev: string; rootIno: string; commonDir?: string; commonDev?: string; commonIno?: string }
 export interface Attachment { name: string; size: number; hash: string }
 export interface WorkspaceReview { id: string; head: string | null; files: { path: string; status: string; before?: string; after?: string; mode?: string; diff?: string; blocked?: string }[] }
@@ -51,7 +52,7 @@ export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhig
 export interface Settings { executable: string; engineeringMode?: EngineeringMode; model: string; thinking?: string; roots: string[]; timeLimitMinutes: number; tokenBudget: number | null; maxConcurrentTickets: number; paused: boolean }
 /** A run without its output fields, which grow with every agent message. Read the full run from /api/runs/:id. */
 export type RunSummary = Omit<Run, 'transcript' | 'conversation'>;
-export interface Snapshot { repos: Repo[]; tickets: Ticket[]; runs: RunSummary[]; settings: Settings }
+export interface Snapshot { repos: Repo[]; tickets: Ticket[]; runs: RunSummary[]; settings: Settings; taskRequests?: TaskRequest[] }
 export interface Store {
   list<K extends keyof Entities>(kind: K): Entities[K][];
   get<K extends keyof Entities>(kind: K, id: string): Entities[K] | undefined;
@@ -62,7 +63,7 @@ export interface Store {
   notify(): void;
   dataDir: string;
 }
-export interface Entities { repos: Repo; tickets: Ticket; runs: Run; agentWorkspaces: AgentWorkspaceRecord; batchOperations: BatchOperation }
+export interface Entities { repos: Repo; tickets: Ticket; runs: Run; agentWorkspaces: AgentWorkspaceRecord; batchOperations: BatchOperation; taskRequests: TaskRequestRecord }
 export interface Runtime {
   wake(): void;
   reconcile(): Promise<void>;

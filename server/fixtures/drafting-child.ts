@@ -42,7 +42,7 @@ input.on('line', line => {
     case 'get_available_thinking_levels': response({ levels: model.id === 'vision' ? ['off', 'medium'] : ['off'] }); break;
     case 'get_available_commands': response({ commands }); break;
     case 'get_state': response({ model, thinkingLevel: thinking, dumpTools: startupUnsafe ? [{ name: 'write' }] : tools, goal: null, isSettled: !streaming, hasPendingAsyncWork: false }); break;
-    case 'get_session_stats': response({ tokens: { total: tokenTotal } }); break;
+    case 'get_session_stats': response({ tokens: { input: tokenTotal, output: 0, cacheWrite: 0, cacheRead: 0, total: tokenTotal } }); break;
     case 'set_model': model = models.find(item => item.id === frame.modelId && item.provider === frame.provider)!; thinking = model.id === 'text' ? 'off' : 'medium'; response(model); break;
     case 'set_thinking_level': thinking = model.id === 'text' ? 'off' : frame.level; response(); break;
     case 'set_host_tools': tools = frame.tools; response({ toolNames: tools.map(tool => tool.name) }); break;
@@ -69,17 +69,22 @@ input.on('line', line => {
         send({ type: 'host_tool_call', id: 'research-1', toolCallId: 'tool-1', toolName: 'project_read', arguments: { paths: ['source.txt'] } });
         break;
       }
-      if (userMessage.includes('Host extraction contract:\n') && userMessage.includes('FIXTURE:RESPONSE:QUESTIONS')) {
+      if (userMessage.includes('Host extraction contract:\n') && (userMessage.includes('FIXTURE:RESPONSE:QUESTIONS') || (userMessage.includes('Clarify export') && !userMessage.includes('Visible rows')))) {
         delta(JSON.stringify({ questions: ['What outcome should the ticket cover?'] })); streaming = false;
         send({ type: 'prompt_result', id: frame.id, status: 'completed', sessionSettled: true }); break;
       }
-      if (userMessage.includes('FIXTURE:EXTRACTION:') || process.argv.includes('extraction-valid') && (prompt.includes('Host extraction contract:\n') || userMessage.includes('Host extraction contract:\n'))) {
+      const ordinary = userMessage.includes('Host extraction contract:\n') && (userMessage.includes('V2 ordinary') || userMessage.includes('proof.txt'));
+      if (ordinary || userMessage.includes('FIXTURE:EXTRACTION:') || process.argv.includes('extraction-valid') && (prompt.includes('Host extraction contract:\n') || userMessage.includes('Host extraction contract:\n'))) {
         const contract = (userMessage.includes('Host extraction contract:\n') ? userMessage : prompt).split('Host extraction contract:\n')[1] || '';
         const sourceWorkspaceId = JSON.parse(/"sourceWorkspaceId":("(?:[^"\\]|\\.)*")/.exec(contract)![1]!);
         const sourcePlanRevisionId = JSON.parse(/"sourcePlanRevisionId":(null|"(?:[^"\\]|\\.)*")/.exec(contract)![1]!);
         const strategy = JSON.parse(/"strategy":("(?:[^"\\]|\\.)*")/.exec(contract)![1]!);
         const count = strategy === 'multiple' || strategy === 'auto' && (userMessage.includes('FIXTURE:EXTRACTION:MULTIPLE') || userMessage.includes('FIXTURE:RESPONSE:MULTIPLE')) ? 2 : 1;
         const proposals = Array.from({ length: count }, (_, index) => ({ key: `task-${index ? 'second' : 'first'}`, title: `Proposal ${index + 1}`, description: 'Why: Address the request.\nScope: The described behavior.\nOut-of-scope: Publication and implementation.', acceptanceCriteria: ['Observable result is documented'], verification: ['Run the focused fixture'], dependsOn: index ? ['task-first'] : [], sourceReferences: [] }));
+        if (ordinary) for (const proposal of proposals) {
+          proposal.title = userMessage.includes('Clarify export') ? 'Export visible rows' : userMessage.includes('Document') ? 'Document proof verification' : userMessage.includes('Restore') ? 'Restore the proof file' : 'Verify the proof file';
+          proposal.acceptanceCriteria = ['proof.txt contains verified.'];
+        }
         let output = JSON.stringify({ strategy, sourceWorkspaceId, sourcePlanRevisionId, rationale: 'Chosen decomposition fits the requested scope.', proposals, openQuestions: [] });
         if (userMessage.includes('FIXTURE:EXTRACTION:INVALID') || prompt.includes('FIXTURE:INVALID_EXTRACTION')) output = '{"proposals":[]}';
         if (userMessage.includes('FIXTURE:EXTRACTION:TRUNCATED')) output = output.slice(0, -10);

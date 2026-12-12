@@ -32,7 +32,7 @@ function request(path: string, init: RequestInit = {}, authenticated = true) {
 afterAll(async () => { await closeDrafts(store); closeStore(store); await rm(root, { recursive: true, force: true }); });
 
 test('drafting and assisted publication cannot bypass owner authentication or CSRF', async () => {
-  for (const path of ['drafts', 'drafts/unknown/context', 'drafts/unknown/turn', 'assisted-prepare', 'assisted-create', 'agent-workspaces', 'agent-workspaces/unknown/connect', 'agent-workspaces/unknown/session/turn']) {
+  for (const path of ['task-requests', 'task-requests/unknown/retry', 'task-requests/unknown/answer', 'drafts', 'drafts/unknown/context', 'drafts/unknown/turn', 'assisted-prepare', 'assisted-create', 'agent-workspaces', 'agent-workspaces/unknown/connect', 'agent-workspaces/unknown/session/turn']) {
     expect((await request(path, { method: 'POST', body: '{}' }, false)).status).toBe(401);
     const denied = await api(new Request(`${origin}/api/repos/${repo.id}/${path}`, {
       method: 'POST', headers: { Origin: origin, Cookie: `omp_session=${cookie}`, 'X-CSRF-Token': 'invalid' }, body: '{}',

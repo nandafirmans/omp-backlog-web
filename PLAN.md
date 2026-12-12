@@ -4,6 +4,8 @@
 
 Build a single-user, local-only website with login, separate repository workspaces, Markdown tickets with attachments, a persistent scheduler controlling OMP through RPC, explicit execution permission, pause controls, and verification evidence.
 
+The [Agent workspace](docs/agent-first-v2-plan.md) is opt-in at `/agent`. Classic remains the initial landing view pending ordinary-use trials and separately authorized live-provider verification.
+
 Approved defaults:
 
 - Single owner account; no public registration or roles.

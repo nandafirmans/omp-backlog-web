@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Repo, Run, Runtime, Store } from '../../shared/contracts';
 import { createStore, closeStore, subscribe } from '../store';
-import { assertAutonomyAuthority, createRuntime, safeIncompleteVerificationRecovery } from '../runtime/index';
+import { assertAutonomyAuthority, createRuntime, eligible, safeIncompleteVerificationRecovery } from '../runtime/index';
 import { recipeIdentity } from './autonomy';
 import { parseIndependentReview } from './autonomy-review';
 import { writeTicket } from '../tickets/tickets';
+import { submitTaskRequest, settleTaskRequests } from '../drafting/task-requests';
 
 async function git(path: string, ...args: string[]) {
   const child = Bun.spawn(['git', ...args], { cwd: path, stdout: 'pipe', stderr: 'pipe' });
@@ -22,7 +23,7 @@ async function until<T>(observe: () => T | undefined | false | Promise<T | undef
   throw new Error('Autonomous protocol fixture timed out');
 }
 interface Harness { root: string; store: Store; repo: Repo; config: string; runtime: Runtime | null; start(): Promise<void> }
-async function fixture(scenario: string, run: (h: Harness) => Promise<void>, options: { forgetFirstAttemptFile?: boolean; misreportOnce?: boolean; engineeringMode?: 'standard' | 'pstack'; mode?: Repo['mode']; human?: boolean; holdAuthor?: boolean; holdReview?: boolean; slowVerification?: boolean; probeBarrier?: boolean; inheritReviewer?: boolean; dependent?: boolean; authorBarrier?: boolean; recoveryBarrier?: boolean; repairTokens?: number; tokenBudget?: number; timeLimitMinutes?: number } = {}) {
+async function fixture(scenario: string, run: (h: Harness) => Promise<void>, options: { v2?: boolean; forgetFirstAttemptFile?: boolean; misreportOnce?: boolean; engineeringMode?: 'standard' | 'pstack'; mode?: Repo['mode']; human?: boolean; holdAuthor?: boolean; holdReview?: boolean; slowVerification?: boolean; probeBarrier?: boolean; inheritReviewer?: boolean; dependent?: boolean; authorBarrier?: boolean; recoveryBarrier?: boolean; repairTokens?: number; tokenBudget?: number; timeLimitMinutes?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'omp-autonomous-protocol-'));
   const store = createStore(join(root, 'private'));
   const path = join(root, 'project'); await mkdir(path);
@@ -49,8 +50,10 @@ async function fixture(scenario: string, run: (h: Harness) => Promise<void>, opt
     repo = { ...repo, completion: { mode: 'autonomous', revision: 'policy-1', updated: Date.now(), verification: recipe, recipeHash: await recipeIdentity(repo, recipe), reviewerModel: options.inheritReviewer ? '' : 'fixture/reviewer', maxCorrections: 2, maxRecoveries: 1 } };
     store.save('repos', repo);
   }
-  const ticket = await writeTicket(store, repo, '---\nid: T001\ntitle: Disposable proof\ndepends_on: []\n---\n\nImplement the disposable proof only.\n\nDone when:\n- proof.txt contains verified.\n');
-  store.save('tickets', { ...ticket, status: 'ready', approvedRevision: ticket.revision });
+  if (!options.v2) {
+    const ticket = await writeTicket(store, repo, '---\nid: T001\ntitle: Disposable proof\ndepends_on: []\n---\n\nImplement the disposable proof only.\n\nDone when:\n- proof.txt contains verified.\n');
+    store.save('tickets', { ...ticket, status: 'ready', approvedRevision: ticket.revision });
+  }
   if (options.dependent) {
     const dependent = await writeTicket(store, repo, '---\nid: T002\ntitle: Dependent disposable proof\ndepends_on: [T001]\n---\n\nCheck the prerequisite is actually Done.\n\nDone when:\n- proof.txt contains verified.\n');
     store.save('tickets', { ...dependent, status: 'ready', approvedRevision: dependent.revision });
@@ -85,6 +88,109 @@ function expectNativeAuthorLifecycle(events: ProtocolEvent[], attempts: number, 
   expect(reviewers.some(event => ['get_available_commands', 'get_messages', 'goal'].includes(String(event.command)) || event.message?.startsWith('/skill:'))).toBe(false);
   for (const registration of reviewers.filter(event => event.command === 'set_host_tools')) expect(registration.tools).toEqual(['candidate_diff', 'candidate_source', 'backlog_review']);
 }
+
+async function delegate(h: Harness) {
+  const settings = h.store.settings();
+  const executable = join(h.root, 'drafting-child');
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  await writeFile(executable, `#!/bin/sh\nBUN_BE_BUN=1 exec ${quote(process.execPath)} ${quote(join(import.meta.dir, '../fixtures/drafting-child.ts'))} extraction-valid --fixture-log ${quote(join(h.root, 'drafting.jsonl'))} "$@"\n`, { mode: 0o700 });
+  h.store.setSettings({ ...settings, executable, model: 'fixture/vision' });
+  const input = { prompt: 'V2 ordinary implement the disposable proof', key: crypto.randomUUID(), intent: 'delegate' as const };
+  const request = await submitTaskRequest(h.store, h.repo, input);
+  await settleTaskRequests(h.store);
+  const published = h.store.get('taskRequests', request.id)!;
+  expect(published.state).toBe('published');
+  expect(published.tickets).toHaveLength(1);
+  h.store.setSettings(settings);
+  return { input, request: published, ticket: h.store.get('tickets', `${h.repo.id}/${published.tickets[0]}`)! };
+}
+
+test('V2 delegate reaches autonomous Done on the exact verified and independently reviewed candidate without duplicate runs', async () => {
+  await fixture('pass', async h => {
+    const before = await git(h.repo.path, 'rev-parse', 'HEAD');
+    const { input, request, ticket } = await delegate(h);
+    expect(ticket.creationHold).toBeFalsy();
+    expect(ticket.approvedRevision).not.toBe(ticket.revision);
+    await h.start();
+    const run = await terminal(h);
+    expect(run.status).toBe('done');
+    expect(run.ticketId).toBe(ticket.id);
+    expect(run.lifecycle?.verification[0]).toMatchObject({ source: 'host_execution', outcome: 'passed', candidateTree: run.lifecycle?.candidate?.tree });
+    expect(run.lifecycle?.reviews[0]).toMatchObject({ verdict: 'pass', candidateTree: run.lifecycle?.candidate?.tree });
+    expect(run.lifecycle?.reviews[0]?.sessionId).not.toBe(run.lifecycle?.authorSessionId);
+    expect(run.lifecycle?.publication).toMatchObject({ state: 'complete', parent: before, tree: run.lifecycle?.candidate?.tree });
+    expect(h.store.get('tickets', `${h.repo.id}/${ticket.id}`)?.status).toBe('done');
+    expect((await submitTaskRequest(h.store, h.repo, input)).id).toBe(request.id);
+    await settleTaskRequests(h.store);
+    await h.runtime!.reconcile();
+    expect(h.store.list('tickets')).toHaveLength(1);
+    expect(h.store.list('runs').map(item => item.id)).toEqual([run.id]);
+  }, { v2: true });
+}, 30000);
+
+test('V2 delegate retains human review and failed host verification evidence', async () => {
+  await fixture('pass', async h => {
+    const { ticket } = await delegate(h);
+    await h.start();
+    const run = await terminal(h);
+    expect(run.status).toBe('needs_review');
+    expect(h.store.get('tickets', `${h.repo.id}/${ticket.id}`)?.status).toBe('needs_review');
+    expect(run.lifecycle).toBeUndefined();
+  }, { v2: true, human: true });
+  await fixture('engineering-host-failure', async h => {
+    const { ticket } = await delegate(h);
+    const repo = h.store.get('repos', h.repo.id)!;
+    if (repo.completion?.mode !== 'autonomous') throw new Error('Missing autonomous policy');
+    h.store.save('repos', { ...repo, completion: { ...repo.completion, maxCorrections: 0 } });
+    const head = await git(h.repo.path, 'rev-parse', 'HEAD');
+    await h.start();
+    const run = await terminal(h);
+    expect(run.status).toBe('failed');
+    expect(run.ticketId).toBe(ticket.id);
+    expect(run.lifecycle?.verification[0]).toMatchObject({ source: 'host_execution', outcome: 'failed' });
+    expect(run.lifecycle?.verification[0]?.output).toContain('AssertionError');
+    expect(run.lifecycle?.publication).toBeUndefined();
+    expect(run.evidence.length).toBeGreaterThan(0);
+    expect(await git(h.repo.path, 'rev-parse', 'HEAD')).toBe(head);
+    expect(await readFile(join(h.repo.path, 'proof.txt'), 'utf8')).not.toBe('pending\n');
+  }, { v2: true });
+}, 30000);
+
+test('V2 delegate respects global pause, unmet dependencies and dirty workspace admission', async () => {
+  await fixture('pass', async h => {
+    await delegate(h);
+    h.store.setSettings({ ...h.store.settings(), paused: true });
+    await h.start();
+    await h.runtime!.reconcile();
+    expect(h.store.list('runs')).toEqual([]);
+    h.store.setSettings({ ...h.store.settings(), paused: false });
+    await h.runtime!.reconcile();
+    expect((await terminal(h)).status).toBe('done');
+  }, { v2: true });
+  await fixture('pass', async h => {
+    const { ticket } = await delegate(h);
+    const prerequisite = await writeTicket(h.store, h.repo, '---\nid: T999\ntitle: Prerequisite\ndepends_on: []\n---\n\nPrepare the proof file.\n\nDone when:\n- Prerequisite is complete.\n');
+    h.store.save('tickets', { ...prerequisite, creationHold: true });
+    await writeTicket(h.store, h.repo, ticket.markdown.replace(/depends_on:\s*\[\]/, 'depends_on: [T999]'), ticket.revision, ticket.id);
+    await h.start();
+    expect(eligible(h.store, h.store.get('repos', h.repo.id)!, h.store.get('tickets', `${h.repo.id}/${ticket.id}`)!)).toBe(false);
+    await h.runtime!.reconcile();
+    expect(h.store.get('tickets', `${h.repo.id}/${ticket.id}`)?.dependencies).toEqual(['T999']);
+    expect(h.store.list('runs')).toEqual([]);
+    h.store.save('tickets', { ...h.store.get('tickets', `${h.repo.id}/T999`)!, status: 'done' });
+    await h.runtime!.reconcile();
+    expect((await terminal(h)).ticketId).toBe(ticket.id);
+  }, { v2: true });
+  await fixture('pass', async h => {
+    await delegate(h);
+    await writeFile(join(h.repo.path, 'proof.txt'), 'user changes\n');
+    await h.start();
+    const handoff = await until(() => h.store.get('repos', h.repo.id)?.handoff);
+    expect(handoff.files.length).toBeGreaterThan(0);
+    expect(h.store.list('runs')).toEqual([]);
+    expect(await readFile(join(h.repo.path, 'proof.txt'), 'utf8')).toBe('user changes\n');
+  }, { v2: true });
+}, 30000);
 
 test('autonomous author report alone never accepts; host recipe, independent session and local publication complete Done', async () => {
   await fixture('pass', async h => {

@@ -30,19 +30,27 @@ export interface ProposalSet {
   researchReferences: ResearchReference[];
 }
 export interface BatchReview { id: string; version: number; proposalSetId: string; proposals: TaskProposal[]; selectedKeys: string[]; updatedAt: number }
-export interface BatchOperation {
-  id: string; repoId: string; repoPath: string; workspaceId: string; reviewId: string; reviewVersion: number;
-  proposalSetId?: string;
-  workspaceVersion: number; mode: Mode; expires: number; acknowledgeStalePlan: boolean;
+type BatchOrigin = {
+  request?: never;
+  workspaceId: string; reviewId: string; reviewVersion: number; proposalSetId?: string;
+  workspaceVersion: number; sourcePlanRevisionId: string | null; acknowledgeStalePlan: boolean;
+} | {
+  request: { id: string; intent: 'delegate' | 'prepare'; mode: Mode; modeVersion: number; attempt: number };
+  workspaceId?: never; reviewId?: never; reviewVersion?: never; proposalSetId?: never;
+  workspaceVersion?: never; sourcePlanRevisionId?: never; acknowledgeStalePlan?: never;
+};
+export type BatchOperation = BatchOrigin & {
+  id: string; repoId: string; repoPath: string; mode: Mode; expires: number;
   creationHold?: boolean;
+  released?: boolean;
   state: 'prepared' | 'publishing' | 'complete' | 'blocked';
   phase?: 'staging' | 'publishing' | 'reconciling';
   error?: string;
   invalidated?: boolean; compacted?: boolean;
   rootIdentity?: { dev: number; ino: number; birthtimeMs: number };
-  payloadHash: string; sourcePlanRevisionId: string | null; externalRevisions: Record<string, string>;
+  payloadHash: string; externalRevisions: Record<string, string>;
   tickets: { key: string; id: string; markdown: string; dependencies: string[]; files?: { name: string; hash: string }[]; revision?: string; stage?: string; dev?: number; ino?: number; birthtimeMs?: number }[];
-}
+};
 export interface WorkspaceTurnReceipt {
   key: string;
   hash: string;

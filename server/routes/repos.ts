@@ -3,6 +3,7 @@ import { HttpError, json } from '../http/http';
 import { completions } from '../tickets/completions';
 import { inspectWorkspaceHandoff } from '../runtime/index';
 import { handleAgentWorkspaceRequest } from '../drafting/agent-workspaces';
+import { handleTaskRequest } from '../drafting/task-requests';
 import { commitWorkspace, discardWorkspace, draftCommitMessage, previewWorkspace, reviewWorkspace, workspaceOperation } from '../workspace/workspace-commit';
 import { checkSuggestions, saveCompletionPolicy, trialCheck } from '../autonomy/autonomy-policy';
 import { assertWorkspaceIdentity, claimedWorkspaceConflict } from '../workspace/workspace-identity';
@@ -15,6 +16,10 @@ export async function repoRoutes(ctx: RouteContext): Promise<Response | undefine
   const { store, runtime, request, url, segments } = ctx;
   if (segments[1] === 'repos' && segments[2]) {
     const repo = store.get('repos', segments[2]); if (!repo) throw new HttpError(404, 'Repository not found');
+    if (segments[3] === 'task-requests') {
+      await permittedPath(store, repo.path);
+      return handleTaskRequest(store, repo, request, segments, runtime.wake);
+    }
     if (segments[3] === 'agent-workspaces') {
       await permittedPath(store, repo.path);
       return await handleAgentWorkspaceRequest(store, repo, request, segments);

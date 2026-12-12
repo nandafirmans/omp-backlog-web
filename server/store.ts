@@ -107,7 +107,16 @@ export function createStore(directory = process.env.OMP_BACKLOG_DATA || join(hom
     dataDir,
     list<K extends keyof Entities>(kind: K): Entities[K][] { return (db.query('SELECT value FROM records WHERE kind=? ORDER BY id').all(kind) as { value: string }[]).map(row => JSON.parse(row.value) as Entities[K]); },
     get<K extends keyof Entities>(kind: K, id: string): Entities[K] | undefined { const row = db.query('SELECT value FROM records WHERE kind=? AND id=?').get(kind, id) as { value: string } | null; return row ? JSON.parse(row.value) as Entities[K] : undefined; },
-    save(kind, value) { const id = kind === 'tickets' && 'repoId' in value ? `${value.repoId}/${value.id}` : value.id; db.query('INSERT INTO records(kind,id,value) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value').run(kind, id, JSON.stringify(value)); store.notify(); },
+    save(kind, value) {
+      const id = kind === 'tickets' && 'repoId' in value ? `${value.repoId}/${value.id}` : value.id;
+      if (kind === 'repos' && 'lastStarted' in value) {
+        // Leaving Automatic revokes pending delegations even if the owner switches back.
+        const previous = store.get('repos', id);
+        if (previous) value.modeVersion = (previous.modeVersion ?? 0) + Number(previous.mode !== value.mode);
+      }
+      db.query('INSERT INTO records(kind,id,value) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value').run(kind, id, JSON.stringify(value));
+      store.notify();
+    },
     transaction<T>(fn: () => T): T {
       if (depth) return fn();
       depth++;

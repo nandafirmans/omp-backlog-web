@@ -10,6 +10,7 @@ import { settingsRoutes } from '../routes/settings';
 import { repoRoutes } from '../routes/repos';
 import { runRoutes } from '../routes/runs';
 import { ticketRoutes } from '../routes/tickets';
+import { taskRequestSummaries } from '../drafting/task-requests';
 
 interface Session { id: string; csrf: string; authenticated: number; expires: number }
 interface Owner { username: string; hash: string }
@@ -69,7 +70,11 @@ export function createApi(store: Store, runtime: Runtime, remoteOrigin?: string)
       if (!session?.authenticated) throw new HttpError(401, 'Authentication required');
       if (mutation && !equal(request.headers.get('x-csrf-token') || '', session.csrf)) throw new HttpError(403, 'Invalid CSRF token; reload the session');
       if (url.pathname === '/api/logout' && request.method === 'POST') { db.query('DELETE FROM sessions WHERE id=?').run(session.id); return json({ ok: true }, 200, { 'Set-Cookie': `omp_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureCookie}` }); }
-      if (url.pathname === '/api/state' && request.method === 'GET') return json({ repos: store.list('repos'), tickets: store.list('tickets').filter(ticket => !inactive(ticket.repoId, ticket.id)), runs: runSummaries(store), settings: store.settings() });
+      if (url.pathname === '/api/state' && request.method === 'GET') return json({
+        repos: store.list('repos'), tickets: store.list('tickets').filter(ticket => !inactive(ticket.repoId, ticket.id)),
+        runs: runSummaries(store), settings: store.settings(),
+        ...(url.searchParams.get('view') === 'agent' ? { taskRequests: taskRequestSummaries(store) } : {}),
+      });
       if (url.pathname === '/api/events' && request.method === 'GET') {
         const currentSession = session;
         let cleanup = () => {};
