@@ -21,6 +21,12 @@ export default function ViewSwitch({ repoId, ticketId, runId }: { repoId?: strin
   }, [location.state, navigation]);
 
   function switchView() {
+    const chat = location.pathname.endsWith('/tickets/new/agent') || /^\/agent\/[^/]+\/chat$/.test(location.pathname);
+    if (chat && repoId) {
+      const path = agent ? `/projects/${encodeURIComponent(repoId)}/tickets/new/agent` : `${agentPath(repoId)}/chat`;
+      void navigate(path + location.search + location.hash, { state: { landingView: destination } });
+      return;
+    }
     const path = agentPath(repoId, ticketId);
     const classic = repoId ? path.replace('/agent/', '/projects/') : '/';
     void navigate(agent ? classic : path + (runId ? `?run=${encodeURIComponent(runId)}` : ''), { state: { landingView: destination } });

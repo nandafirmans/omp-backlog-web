@@ -10,6 +10,7 @@ import { closeDrafts, handleDraftRequest } from './drafting';
 import { closeStore, createStore } from '../store';
 import { HttpError } from '../http/http';
 import { settleResponseOperations } from './response-operations';
+import { handleTaskRequest } from './task-requests';
 
 interface WorkspaceFixture {
   root: string; repo: Repo;
@@ -17,6 +18,7 @@ interface WorkspaceFixture {
   legacyTurn(id: string): Promise<Response>;
   tickets(): Ticket[];
   store(): Store;
+  wakes(): number;
   reopen(): Promise<void>;
 }
 async function fixture(run: (context: WorkspaceFixture) => Promise<void>, mode = '', allowTickets = false) {
@@ -31,17 +33,18 @@ async function fixture(run: (context: WorkspaceFixture) => Promise<void>, mode =
     const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
     await writeFile(executable, `#!/bin/sh\nBUN_BE_BUN=1 exec ${quote(process.execPath)} ${quote(join(import.meta.dir, '../fixtures/drafting-child.ts'))} ${quote(mode)} --fixture-log ${quote(join(root, 'child.jsonl'))} "$@"\n`);
     await chmod(executable, 0o700); store.setSettings({ ...store.settings(), executable, roots: [repo.path] }); store.save('repos', repo);
+    let wakes = 0;
     const call: WorkspaceFixture['call'] = async (path = '', method = 'GET', value?: unknown, key?: string, project = repo) => {
       const url = `http://localhost/api/repos/${project.id}/agent-workspaces${path}`;
       const headers = new Headers(key ? { 'Idempotency-Key': key } : {});
       if (value !== undefined && !(value instanceof FormData)) headers.set('Content-Type', 'application/json');
       const request = new Request(url, { method, headers, ...(value === undefined ? {} : { body: value instanceof FormData ? value : JSON.stringify(value) }) });
-      try { return await handleAgentWorkspaceRequest(store, project, request, new URL(url).pathname.split('/').filter(Boolean)); }
+      try { return await handleAgentWorkspaceRequest(store, project, request, new URL(url).pathname.split('/').filter(Boolean), () => { wakes++; }); }
       catch (error) { if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status }); throw error; }
     };
     await run({
       root, repo, call,
-      store: () => store,
+      store: () => store, wakes: () => wakes,
       legacyTurn: id => {
         const url = `http://localhost/api/repos/${repo.id}/drafts/${id}/turn`;
         return handleDraftRequest(store, repo, new Request(url, { method: 'POST', body: form('Rejected direct turn') }), new URL(url).pathname.split('/').filter(Boolean));
@@ -70,6 +73,37 @@ async function waitFor(call: WorkspaceFixture['call'], id: string, predicate: (d
   throw new Error('Workspace fixture did not reach the observable state');
 }
 async function log(root: string) { return (await readFile(join(root, 'child.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line) as { event: string; command?: string; message?: string }); }
+test('a legacy clarification continues in one persistent chat without resuming ticket generation', async () => {
+  await fixture(async ({ call, store, repo, root, reopen }) => {
+    const id = 'a'.repeat(64);
+    store().save('taskRequests', {
+      id, key: 'legacy', repoId: repo.id, repoPath: repo.path, mode: 'automatic', modeVersion: 0, intent: 'delegate',
+      state: 'clarification', attempt: 2, createdAt: 1, tickets: [], prompt: 'Export report',
+      replies: [{ questions: ['Which report?'], answer: 'Monthly report' }], questions: ['Which rows?'],
+    });
+    const open = () => call('', 'POST', { taskRequestId: id }).then(response => response.json() as Promise<AgentWorkspaceSnapshot>);
+    const [first, duplicate] = await Promise.all([open(), open()]);
+    expect(first.workspace.id).toBe(duplicate.workspace.id);
+    expect(first.workspace.messages.map(message => message.text)).toEqual(['Export report', '- Which report?', 'Monthly report', '- Which rows?']);
+    expect(first.eligibleResponseIndices).toEqual([]);
+    const legacyPath = `api/repos/${repo.id}/task-requests/${id}/answer`;
+    const answer = new Request(`http://localhost/${legacyPath}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attempt: 2, answer: 'Visible rows' }) });
+    await expect(handleTaskRequest(store(), repo, answer, legacyPath.split('/'))).rejects.toMatchObject({ status: 409 });
+    const workspaceId = first.workspace.id;
+    expect((await call(`/${workspaceId}/session/turn`, 'POST', form('Visible rows'), crypto.randomUUID())).status).toBe(200);
+    await waitFor(call, workspaceId, draft => draft.messages[5]?.status === 'complete');
+    const prompt = (await log(root)).find(entry => entry.event === 'prompt')?.message;
+    expect(prompt).toContain('Which rows?');
+    expect(prompt).toContain('Monthly report');
+    expect(store().list('batchOperations')).toEqual([]);
+    await reopen();
+    const saved = await open();
+    expect(saved.workspace.id).toBe(workspaceId);
+    expect(saved.workspace.messages[4]?.text).toBe('Visible rows');
+    expect(saved.eligibleResponseIndices).toEqual([5]);
+  });
+}, 15000);
+
 test('a completed response creates one held batch once and retains its result after reload', async () => {
   await fixture(async ({ call, reopen, tickets, root }) => {
     const created = await (await call('', 'POST', {})).json() as AgentWorkspaceSnapshot;
@@ -112,6 +146,36 @@ test('a completed response creates one held batch once and retains its result af
     expect(await (await call(`/${id}/attachments/1/source.txt`)).text()).toBe('durable source');
     expect((await call(`/${id}/responses/1/tickets`, 'POST', {})).status).toBe(202);
     expect((await (await call(`/${id}`)).json() as AgentWorkspaceSnapshot).responseOperations).toHaveLength(1);
+  }, 'extraction-valid', true);
+}, 30000);
+
+test('explicit delegation releases only while Automatic authority remains uninterrupted', async () => {
+  await fixture(async ({ call, store, repo, tickets, wakes }) => {
+    store().save('repos', { ...repo, mode: 'automatic' });
+    const created = await (await call('', 'POST', {})).json() as AgentWorkspaceSnapshot;
+    const id = created.workspace.id;
+    expect((await call(`/${id}/session/turn`, 'POST', form('Implement the first change'), crypto.randomUUID())).status).toBe(200);
+    await waitFor(call, id, draft => draft.messages[1]?.status === 'complete');
+    expect(tickets()).toEqual([]);
+    expect((await call(`/${id}/responses/1/tickets`, 'POST', { delegate: true })).status).toBe(202);
+    await settleResponseOperations(store());
+    let snapshot = await (await call(`/${id}`)).json() as AgentWorkspaceSnapshot;
+    expect(snapshot.responseOperations![0]!.released).toBe(true);
+    expect(tickets()[0]!.creationHold).not.toBe(true);
+    expect(wakes()).toBe(1);
+
+    expect((await call(`/${id}/session/turn`, 'POST', form('Implement the second change'), crypto.randomUUID())).status).toBe(200);
+    await waitFor(call, id, draft => draft.messages[3]?.status === 'complete');
+    expect((await call(`/${id}/responses/3/tickets`, 'POST', { delegate: true })).status).toBe(202);
+    store().save('repos', { ...store().get('repos', repo.id)!, mode: 'paused' });
+    store().save('repos', { ...store().get('repos', repo.id)!, mode: 'automatic' });
+    await settleResponseOperations(store());
+    snapshot = await (await call(`/${id}`)).json() as AgentWorkspaceSnapshot;
+    expect(snapshot.responseOperations![1]!.state).toBe('complete');
+    expect(snapshot.responseOperations![1]!.released).toBe(false);
+    const heldId = snapshot.responseOperations![1]!.tickets[0]!.id;
+    expect(tickets().find(ticket => ticket.id === heldId)!.creationHold).toBe(true);
+    expect(wakes()).toBe(1);
   }, 'extraction-valid', true);
 }, 30000);
 

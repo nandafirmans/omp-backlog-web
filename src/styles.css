@@ -212,7 +212,7 @@ main > .ant-alert { margin-bottom: 20px; flex: none; }
 .task-pane .run-panel > .run-views { min-height: 360px; }
 .task-pane .ticket-tabs { min-width: 0; }
 .agent-tasks > .section-heading .ant-select { width: min(230px, 42vw); }
-.agent-tasks .task-back, .agent-tasks .task-mobile-new { display: none; }
+.agent-tasks .task-back { display: none; }
 .task-list { position: sticky; top: 0; max-height: calc(100dvh - 110px); overflow: auto; scrollbar-width: thin; border: 1px solid var(--line); }
 .task-list > p { margin: 16px; }
 .task-list ul { list-style: none; margin: 0; padding: 0; }
@@ -654,7 +654,7 @@ pre, .attachment-preview, .active-run, .folder-path, .agent-dialog, .plan-docume
 @media (max-width: 767px) {
   .task-layout { display: block; }
   .agent-tasks > .section-heading { flex-wrap: wrap; gap: 8px; }
-  .agent-tasks .task-back, .agent-tasks .task-mobile-new { display: inline-flex; }
+  .agent-tasks .task-back { display: inline-flex; }
   .agent-tasks:not(.task-selected) .task-pane, .task-selected .task-list, .task-selected > .section-heading .ant-select { display: none; }
   .topbar:has(.navbar-breadcrumb-compact) { flex-wrap: wrap; row-gap: 0; }
   .topbar .navbar-breadcrumb-compact { order: 1; flex-basis: 100%; }

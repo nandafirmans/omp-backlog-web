@@ -99,12 +99,12 @@ async function generate(store: Store, repo: Repo, request: TaskRequestRecord) {
     store.save('taskRequests', request);
   });
   if (result.questions.length) {
+    request.questions = result.questions;
     if (request.replies.length >= 2) {
       request.state = 'failed';
       request.error = 'Still missing requirements after two replies. Please add detail in Discuss.';
       request.needsDiscussion = true;
     } else {
-      request.questions = result.questions;
       request.state = 'clarification';
     }
     store.save('taskRequests', request);
@@ -115,6 +115,7 @@ async function generate(store: Store, repo: Repo, request: TaskRequestRecord) {
 
 function resume(store: Store, repo: Repo, id: string, action: string, input: Record<string, unknown>, wake?: () => void) {
   const request = readRequest(store, repo, id);
+  if (request.chatWorkspaceId) throw new HttpError(409, 'This request continues in chat. Sending there does not resume ticket generation.');
   if (request.attempt !== input.attempt || request.needsDiscussion) throw new HttpError(409, 'Request changed. Review its current state.');
   if (action === 'answer' && request.state === 'clarification' && Object.keys(input).length === 2) {
     checkText(input.answer);

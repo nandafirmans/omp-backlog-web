@@ -6,7 +6,7 @@ import './styles.css';
 
 const router = createBrowserRouter([
   '/', '/settings', '/plan', '/projects/new', '/projects/:repoId',
-  '/agent', '/agent/:repoId', '/agent/:repoId/tickets/:ticketId',
+  '/agent', '/agent/:repoId', '/agent/:repoId/chat', '/agent/:repoId/tickets/:ticketId',
   '/projects/:repoId/tickets/new', '/projects/:repoId/tickets/:ticketId',
   '/projects/:repoId/tickets/new/agent', '/projects/:repoId/review',
   '/runs/:runId', '*',

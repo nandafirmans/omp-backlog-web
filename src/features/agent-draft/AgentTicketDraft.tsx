@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Drawer, Grid, Input, Modal, Popover, Tag, Tooltip } from 'antd';
 import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyIcon, GearIcon, PlusIcon, SidebarSimpleIcon, ArrowClockwiseIcon, TrashIcon, StopIcon, XIcon } from '@phosphor-icons/react';
+import { useSearchParams } from 'react-router';
 import type { AgentWorkspace, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseGenerationModels, ResponseOperation } from '../../../shared/agent-workspace-contracts';
 import type { DraftContext, DraftPreparation, DraftSnapshot } from '../../../shared/drafting-contracts';
+import type { Mode } from '../../../shared/contracts';
 import type { UploadAttachments } from '../../lib/attachments';
 import MessageMarkdown from './MessageMarkdown';
 import ChatHistory from './ChatHistory';
@@ -23,6 +25,7 @@ import { errorMessage } from '../../../shared/errors';
 
 interface Props {
   repoId: string;
+  taskMode?: Mode;
   api: RequestApi;
   files: { name: string; file: File }[];
   onUpload: UploadAttachments;
@@ -36,7 +39,11 @@ interface Props {
 const json = (body: unknown, method = 'POST') => jsonRequest(method, body);
 const emptyMessages: DraftSnapshot['messages'] = [];
 
-export default function AgentTicketDraft({ repoId, api, files, onUpload, onClearFiles, onBeforeWorkspaceChange, onDirtyChange, onBusyChange, disabled = false }: Props) {
+export default function AgentTicketDraft({ repoId, taskMode, api, files, onUpload, onClearFiles, onBeforeWorkspaceChange, onDirtyChange, onBusyChange, disabled = false }: Props) {
+  const [search, setSearch] = useSearchParams();
+  const canDelegate = taskMode === 'automatic';
+  const taskAction = canDelegate ? 'Delegate task' : 'Prepare task';
+  const ticketListPath = `/${taskMode ? 'agent' : 'projects'}/${encodeURIComponent(repoId)}`;
   const [workspaces, setWorkspaces] = useState<AgentWorkspaceSummary[]>([]);
   const [workspace, setWorkspace] = useState<AgentWorkspace>();
   const [snapshot, setSnapshot] = useState<DraftSnapshot | null>(null);
@@ -150,11 +157,19 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     alive.current = true;
     locked.current = true;
     let cancelled = false;
-    void api<AgentWorkspaceSummary[]>(root).then(async values => {
+    const query = new URLSearchParams(window.location.search);
+    const linkedWorkspace = query.get('workspace');
+    const taskRequestId = query.get('request');
+    const linkedTask = !linkedWorkspace && taskRequestId
+      ? api<AgentWorkspaceSnapshot>(root, json({ taskRequestId }))
+      : Promise.resolve(undefined);
+    void linkedTask.then(async task => {
+      if (cancelled) return;
+      if (task) load(task);
+      const values = await api<AgentWorkspaceSummary[]>(root);
       if (cancelled) return;
       setWorkspaces(values);
-      const query = new URLSearchParams(window.location.search);
-      const linkedWorkspace = query.get('workspace');
+      if (task) return;
       const selected = linkedWorkspace ?? localStorage.getItem(selectionKey);
       const first = values.find(value => value.id === selected) ?? (!linkedWorkspace ? values.find(value => !value.archived) : undefined);
       if (linkedWorkspace && !first) setError('The linked chat is unavailable.');
@@ -280,7 +295,11 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
       if (!await protectSwitch()) return;
       await stopSession();
       const value = id ? await api<AgentWorkspaceSnapshot>(`${root}/${encodeURIComponent(id)}`) : await api<AgentWorkspaceSnapshot>(root, json({}));
-      if (alive.current) { load(value); setHistoryOpen(false); }
+      if (alive.current) {
+        load(value);
+        setHistoryOpen(false);
+        if (search.has('request')) setSearch({ workspace: value.workspace.id }, { replace: true });
+      }
     });
   }
 
@@ -436,7 +455,11 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
       if (!current) return;
       const next = rest.find(item => !item.archived);
       const value = next ? await api<AgentWorkspaceSnapshot>(`${root}/${encodeURIComponent(next.id)}`) : await api<AgentWorkspaceSnapshot>(root, json({}));
-      if (alive.current) { load(value); setSettingsOpen(false); }
+      if (alive.current) {
+        load(value);
+        setSettingsOpen(false);
+        if (search.has('request')) setSearch({ workspace: value.workspace.id }, { replace: true });
+      }
     });
   }
 
@@ -454,21 +477,25 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
   }
 
   async function confirmCreateTickets(index: number) {
+    const delegate = canDelegate;
     if (!await modal.confirm({
-      title: <><TicketIcon size={16} aria-hidden="true" />Create tickets from this response?</>,
-      content: <p>The model drafts and saves tickets. Each stays held until you approve it.</p>,
-      okText: 'Create', cancelText: 'Cancel',
+      title: <><TicketIcon size={16} aria-hidden="true" />{taskMode ? `${taskAction} from this response?` : 'Create tickets from this response?'}</>,
+      content: <p>{delegate
+        ? 'Backlog generates tickets from this saved response. Eligible tickets can start without per-ticket approval while Automatic permission remains in effect. Scheduler, workspace and dependency checks still apply. Work runs with your permissions, outside a sandbox.'
+        : 'The model drafts and saves tickets. Each stays held until you approve it.'}</p>,
+      okText: taskMode ? taskAction : 'Create', cancelText: 'Cancel',
       okButtonProps: { icon: <TicketIcon size={16} aria-hidden="true" /> },
       cancelButtonProps: { icon: <XIcon size={16} aria-hidden="true" /> },
     })) return;
-    createTickets(index);
+    createTickets(index, false, undefined, delegate);
   }
 
-  function createTickets(index: number, retry = false, selection?: ResponseOperation['generation']) {
+  function createTickets(index: number, retry = false, selection?: ResponseOperation['generation'], delegate = false) {
     openTicketResponse(index);
     void run(retry ? 'Retrying ticket generation…' : 'Creating tickets…', async () => {
       try {
-        const value = await api<AgentWorkspaceSnapshot>(`${path}/responses/${index}/tickets${retry ? '/retry' : ''}`, json(selection ? { model: `${selection.model.provider}/${selection.model.id}`, thinking: selection.thinking } : {}));
+        const options = selection ? { model: `${selection.model.provider}/${selection.model.id}`, thinking: selection.thinking } : {};
+        const value = await api<AgentWorkspaceSnapshot>(`${path}/responses/${index}/tickets${retry ? '/retry' : ''}`, json(delegate ? { ...options, delegate: true } : options));
         setResponseOperations(value.responseOperations ?? []);
       } catch (cause) {
         const saved = await api<AgentWorkspaceSnapshot>(path);
@@ -583,6 +610,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
     {(error || snapshot?.error) && <div className="error-banner" role="alert">{error && <p>{error}</p>}{snapshot?.error && snapshot.error !== error && <p>{snapshot.error}</p>}<p>Available edits, files and conversation are preserved. No failed turn is replayed automatically.</p>{workspace && <Button disabled={busy || disabled} onClick={() => void run('Loading saved chat…', async () => { if ((dirty || replyDirty) && !await modal.confirm({ title: 'Replace local editor changes?', content: 'Load the saved chat without merging your local edits or unsent ticket replies. Copy them first if needed. Tab-local attachments remain.', okText: 'Load saved editors', cancelText: 'Keep edits', okButtonProps: { danger: true } })) { setError(error); return; } load(await api<AgentWorkspaceSnapshot>(path), false); })}>Load saved editors…</Button>}</div>}
     {!workspace ? <div className="agent-conversation-empty">{operation ? <><h2>Opening chat</h2><p>Your saved conversation will appear here.</p></> : <><h2>Chat could not be loaded</h2><p>Retry loading the selected conversation.</p><Button disabled={disabled} onClick={() => { if (locked.current) return; locked.current = true; setError(''); setOperation('Loading chats…'); setLoadAttempt(current => current + 1); }}>Retry loading chat</Button></>}</div> : <div className="agent-workspace-columns agent-workspace-columns-discussion">
       <section className="agent-ticket-draft" aria-label="Persistent discussion">
+        {search.has('request') && <p className="notice">Continue the request here. Sending a message doesn’t create or run tickets.</p>}
         {!!snapshot?.activity?.length && <details className="agent-safety-help"><summary>Activity · {snapshot.activity.length}</summary>{snapshot.activity.map((activity, index) => <p key={index}>{activity.type} · {activity.status} · {activity.detail}</p>)}</details>}
         <div className="agent-conversation-viewport">
         <div ref={conversation} className="agent-conversation" role="log" aria-label="Saved drafting conversation" aria-live="polite" aria-relevant="additions text" onScroll={event => { const node = event.currentTarget; setFollowing(node.scrollHeight - node.scrollTop - node.clientHeight < 80); }}>
@@ -590,17 +618,19 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
             const result = responseOperations.find(operation => operation.responseIndex === index);
             const inspection = result?.publicationId ? inspections[result.publicationId] : undefined;
             const eligible = eligibleResponseIndices.includes(index);
-            const retryText = index === messages.length - 1 && messages[index - 1]?.role === 'user' && !messages[index - 1].text.startsWith(legacyExtractionPrefix) ? messages[index - 1].text : undefined;
+            const retryText = item.status && index === messages.length - 1 && messages[index - 1]?.role === 'user' && !messages[index - 1].text.startsWith(legacyExtractionPrefix) ? messages[index - 1].text : undefined;
             return <article key={index} className={`agent-message agent-message-${item.role}`}>{item.role !== 'user' && item.model && <header><small>{item.model}{item.thinking ? ` · ${item.thinking}` : ''}</small></header>}<div className="agent-message-content" tabIndex={0}><MessageMarkdown text={asReadable(item.role, displayText(item.role, item.text)) || (snapshot?.status === 'busy' ? 'Waiting for agent output…' : '(No text returned)')} attachmentBase={`${path}/attachments/${index}`} /></div>
               {item.role === 'assistant' && !!item.text.trim() && <div className="agent-response-actions">
-                {!result && eligible && <Tooltip title="Create tickets"><Button type="text" aria-label="Create tickets" icon={<TicketIcon size={18} aria-hidden="true" />} disabled={unavailable} onClick={() => void confirmCreateTickets(index)} /></Tooltip>}
+                {!result && eligible && (taskMode
+                  ? <Button size="small" icon={<TicketIcon size={16} aria-hidden="true" />} disabled={unavailable} onClick={() => void confirmCreateTickets(index)}>{taskAction}</Button>
+                  : <Tooltip title="Create tickets"><Button type="text" aria-label="Create tickets" icon={<TicketIcon size={18} aria-hidden="true" />} disabled={unavailable} onClick={() => void confirmCreateTickets(index)} /></Tooltip>)}
                 {result && (() => {
                   const label = `Tickets · ${result.state === 'generating' ? 'Generating…' : result.state === 'publishing' ? 'Saving…' : result.state === 'complete' ? 'Saved' : 'Needs attention'}`;
                   return <Tooltip title={label}><Button type="text" aria-label={label} icon={<TicketIcon size={18} weight="fill" aria-hidden="true" />} loading={result.state === 'generating' || result.state === 'publishing'} danger={result.state !== 'generating' && result.state !== 'publishing' && result.state !== 'complete'} disabled={disabled || !!operation} onClick={() => openTicketResponse(index)} /></Tooltip>;
                 })()}
                 <Tooltip title={copiedIndex === index ? 'Copied' : 'Copy'}><Button type="text" aria-label="Copy response" icon={<CopyIcon size={18} aria-hidden="true" />} onClick={() => void copyResponse(index)} /></Tooltip>
                 {retryText !== undefined && <Tooltip title="Retry"><Button type="text" aria-label="Retry last message" icon={<ArrowClockwiseIcon size={18} aria-hidden="true" />} disabled={unavailable || !!pending || !pendingReady} onClick={() => send(undefined, retryText)} /></Tooltip>}
-                <TicketCreationModal open={ticketResponse === index} onClose={() => setTicketResponse(undefined)} repoId={repoId} source={item.text}
+                <TicketCreationModal open={ticketResponse === index} onClose={() => setTicketResponse(undefined)} ticketListPath={ticketListPath} taskAction={taskMode ? taskAction : 'Create tickets'} source={item.text}
                   result={result} inspection={inspection} operation={operation} error={error} busy={busy} disabled={disabled} unavailable={unavailable}
                   composer={composer} pendingSend={!!pending} generationModels={generationModels} generationModel={generationModel} generationThinking={generationThinking}
                   onThinkingChange={setGenerationThinking} onDiscoverModels={model => discoverGenerationModels(index, model)} onRetry={selection => createTickets(index, true, selection)}
@@ -608,7 +638,7 @@ export default function AgentTicketDraft({ repoId, api, files, onUpload, onClear
                   onResume={id => void run('Resuming publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(id)}/recover`, json({ confirm: true })); await checkTicketStatus(); })} />
               </div>}
             </article>;
-          }) : <div className="agent-conversation-empty"><h2>What would you like to change?</h2><p>Discuss an idea, explore the repository or work through a plan.</p><p>Create tickets from a completed response when you are ready. Saved tickets stay held until you approve each revision.</p></div>}
+          }) : <div className="agent-conversation-empty"><h2>What would you like to change?</h2><p>Discuss an idea, explore the repository or work through a plan.</p><p>{taskMode ? `Sending a message never creates tickets. Choose ${taskAction} on a saved reply when you’re ready.` : 'Create tickets from a completed response when you are ready. Saved tickets stay held until you approve each revision.'}</p></div>}
         </div>
         {!operation && (snapshot?.status === 'failed' || snapshot?.status === 'stopped') && <div className="agent-floating-status">
           <Tag role="status" aria-live="polite">{snapshot.status === 'failed' ? 'Failed' : 'Disconnected'}</Tag>

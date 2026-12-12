@@ -78,7 +78,7 @@ function externalGraph(store: Store, repo: Repo, tickets: BatchOperation['ticket
 }
 const ticketFiles = (store: Store, ticket: BatchOperation['tickets'][number]) => (ticket.files ?? []).map(file => ({ name: file.name, bytes: getBlob(store, file.hash) }));
 export function payloadHash(op: BatchOperation): string {
-  return digest(JSON.stringify({ id: op.id, repoId: op.repoId, repoPath: op.repoPath, rootIdentity: op.rootIdentity, workspaceId: op.workspaceId, reviewId: op.reviewId, reviewVersion: op.reviewVersion, workspaceVersion: op.workspaceVersion, sourcePlanRevisionId: op.sourcePlanRevisionId, mode: op.mode, expires: op.expires, acknowledgeStalePlan: op.acknowledgeStalePlan, ...(op.creationHold ? { creationHold: true } : {}), ...(op.request ? { request: op.request } : {}), externalRevisions: op.externalRevisions, tickets: op.tickets.map(({ key, id, markdown, dependencies, files }) => ({ key, id, markdown, dependencies, ...(files?.length ? { files } : {}) })) }));
+  return digest(JSON.stringify({ id: op.id, repoId: op.repoId, repoPath: op.repoPath, rootIdentity: op.rootIdentity, workspaceId: op.workspaceId, reviewId: op.reviewId, reviewVersion: op.reviewVersion, workspaceVersion: op.workspaceVersion, sourcePlanRevisionId: op.sourcePlanRevisionId, mode: op.mode, expires: op.expires, acknowledgeStalePlan: op.acknowledgeStalePlan, ...(op.creationHold ? { creationHold: true } : {}), ...(op.request ? { request: op.request } : {}), ...(op.response ? { response: op.response } : {}), externalRevisions: op.externalRevisions, tickets: op.tickets.map(({ key, id, markdown, dependencies, files }) => ({ key, id, markdown, dependencies, ...(files?.length ? { files } : {}) })) }));
 }
 function validateJournal(store: Store, op: BatchOperation): void {
   if (!op.rootIdentity || ![op.rootIdentity.dev, op.rootIdentity.ino, op.rootIdentity.birthtimeMs].every(value => typeof value === 'number' && Number.isFinite(value) && value > 0)) throw new HttpError(409, 'Repository root identity was not recorded; inspect the legacy publication and request a new review');
@@ -155,10 +155,11 @@ export function previewBatch(store: Store, repo: Repo, id: string, input: Record
       proposalSetId: (automatic?.set ?? saved!.set).id, workspaceVersion: input.version as number,
       sourcePlanRevisionId: (automatic?.set ?? saved!.set).sourcePlanRevisionId, acknowledgeStalePlan: input.acknowledgeStalePlan as boolean,
     };
+    const response = automatic && workspace(store, repo, id).responseOperations?.find(item => item.responseIndex === automatic.responseIndex);
     const operation: BatchOperation = {
       ...origin, id: token(), repoId: repo.id, repoPath: repo.path, rootIdentity, payloadHash: '',
       externalRevisions: externalGraph(store, repo, tickets), mode: request?.mode ?? latest.mode, expires: Date.now() + 600000,
-      ...(automatic ? { creationHold: true } : {}), state: request ? 'publishing' : automatic ? 'blocked' : 'prepared', tickets,
+      ...(automatic ? { creationHold: true, response: { index: automatic.responseIndex, ...(response?.delegateModeVersion !== undefined ? { modeVersion: response.delegateModeVersion } : {}) } } : {}), state: request ? 'publishing' : automatic ? 'blocked' : 'prepared', tickets,
     };
     await checkRootIdentity(repo, rootIdentity);
     operation.payloadHash = payloadHash(operation);
@@ -172,7 +173,7 @@ export function previewBatch(store: Store, repo: Repo, id: string, input: Record
       } else if (automatic) {
         const value = workspace(store, repo, id);
         const response = value.responseOperations?.find(item => item.responseIndex === automatic.responseIndex);
-        if (!response || response.state !== 'generating' || response.publicationId) throw new HttpError(409, 'Response operation changed before publication');
+        if (!response || response.state !== 'generating' || response.publicationId || response.delegateModeVersion !== operation.response?.modeVersion) throw new HttpError(409, 'Response operation changed before publication');
         response.publicationId = operation.id; response.state = 'publishing';
         response.tickets = tickets.map(({ key, id: ticketId }) => ({ key, id: ticketId, title: proposals.find(proposal => proposal.key === key)!.title }));
         store.save('agentWorkspaces', value);
@@ -191,7 +192,7 @@ export function publicOperation(operation: BatchOperation, store: Store) {
   const source = store.get('agentWorkspaces', operation.workspaceId);
   const review = source?.repoId === operation.repoId && source.repoPath === operation.repoPath ? source.batchReview : null;
   const proposalSetId = operation.proposalSetId ?? (review?.id === operation.reviewId ? review.proposalSetId : null);
-  return { confirmation: operation.id, publicationId: operation.id, workspaceId: operation.workspaceId, reviewId: operation.reviewId, reviewVersion: operation.reviewVersion, proposalSetId, sourcePlanRevisionId: operation.sourcePlanRevisionId, state: operation.state, phase: operation.phase, mode: operation.mode, expires: operation.expires, error: operation.error, compacted: operation.compacted ?? false, tickets: operation.tickets.map(({ key, id, markdown, dependencies, revision }) => ({ key, id, markdown, dependencies, ...(revision ? { revision } : {}) })) };
+  return { confirmation: operation.id, publicationId: operation.id, workspaceId: operation.workspaceId, reviewId: operation.reviewId, reviewVersion: operation.reviewVersion, proposalSetId, sourcePlanRevisionId: operation.sourcePlanRevisionId, state: operation.state, phase: operation.phase, mode: operation.mode, released: operation.released, expires: operation.expires, error: operation.error, compacted: operation.compacted ?? false, tickets: operation.tickets.map(({ key, id, markdown, dependencies, revision }) => ({ key, id, markdown, dependencies, ...(revision ? { revision } : {}) })) };
 }
 
 export function ticketPublications(store: Store, repo: Repo, ticketId: string) {
@@ -255,7 +256,7 @@ async function inspectOperation(store: Store, repo: Repo, op: BatchOperation) {
   if (op.state !== 'publishing' && op.state !== 'blocked') reasons.push('Only an interrupted or blocked publication can be recovered');
   try { validateJournal(store, op); } catch (error) { return { confirmation: op.id, state: op.state, safeToResume: false, reasons: [error instanceof Error ? error.message : 'Publication journal is invalid'], tickets: [] }; }
   const latest = store.get('repos', repo.id);
-  if (!latest || latest.path !== op.repoPath || (!op.request && latest.mode !== op.mode)) reasons.push('Project path or execution mode changed');
+  if (!latest || latest.path !== op.repoPath || (!op.request && op.response?.modeVersion === undefined && latest.mode !== op.mode)) reasons.push('Project path or execution mode changed');
   try { await checkRootIdentity(repo, op.rootIdentity!); }
   catch { reasons.push('Repository root identity changed or cannot be inspected; restore the reviewed repository'); }
   try {
@@ -301,7 +302,7 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
       if (JSON.stringify(externalGraph(store, repo, op.tickets)) !== JSON.stringify(op.externalRevisions)) throw new HttpError(409, 'An existing dependency changed since preview');
       if (op.state === 'prepared' && !op.creationHold && !op.request) checkReview(store, repo, workspaceId, { version: op.workspaceVersion, reviewId: op.reviewId, reviewVersion: op.reviewVersion, acknowledgeStalePlan: op.acknowledgeStalePlan });
       const latest = store.get('repos', repo.id);
-      if (!latest || latest.path !== repo.path || (!op.request && latest.mode !== op.mode)) throw new HttpError(409, 'Reviewed workspace or project mode changed');
+      if (!latest || latest.path !== repo.path || (!op.request && op.response?.modeVersion === undefined && latest.mode !== op.mode)) throw new HttpError(409, 'Reviewed workspace or project mode changed');
     };
     if (op.state === 'complete') return op;
     if (op.state === 'prepared' && (op.invalidated || op.expires <= Date.now())) {
@@ -411,7 +412,13 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
         const request = op.request && store.get('taskRequests', op.request.id);
         if (op.request && (!request || request.repoId !== repo.id || request.repoPath !== repo.path || request.publicationId !== op.id || request.state !== 'publishing' || request.attempt !== op.request.attempt || JSON.stringify(request.tickets) !== JSON.stringify(op.tickets.map(ticket => ticket.id)))) throw new HttpError(409, 'Request changed before activation');
         const latest = store.get('repos', repo.id);
-        const release = !!op.request && request?.intent === 'delegate' && op.request.intent === 'delegate' && request.mode === 'automatic' && op.request.mode === 'automatic' && (request.modeVersion ?? 0) === op.request.modeVersion && latest?.path === repo.path && latest.mode === 'automatic' && (latest.modeVersion ?? 0) === op.request.modeVersion;
+        const responseWorkspace = op.response && op.workspaceId ? workspace(store, repo, op.workspaceId) : undefined;
+        const response = responseWorkspace?.responseOperations?.find(item => item.responseIndex === op.response!.index);
+        if (op.response && (!response || response.publicationId !== op.id || !['publishing', 'blocked'].includes(response.state) || response.delegateModeVersion !== op.response.modeVersion || JSON.stringify(response.tickets.map(ticket => ticket.id)) !== JSON.stringify(op.tickets.map(ticket => ticket.id)))) throw new HttpError(409, 'Response changed before activation');
+        const automaticModeVersion = latest?.path === repo.path && latest.mode === 'automatic' ? latest.modeVersion ?? 0 : undefined;
+        const requestDelegated = op.request?.intent === 'delegate' && request?.intent === 'delegate' && request.mode === 'automatic' && op.request.mode === 'automatic' && (request.modeVersion ?? 0) === op.request.modeVersion && automaticModeVersion === op.request.modeVersion;
+        const responseDelegated = op.response?.modeVersion !== undefined && automaticModeVersion === op.response.modeVersion;
+        const release = requestDelegated || responseDelegated;
         if (!release) for (const ticket of op.tickets) {
           const current = store.get('tickets', `${repo.id}/${ticket.id}`);
           if (!current) throw new Error('Published ticket disappeared before activation');
@@ -422,6 +429,11 @@ export function publishBatch(store: Store, repo: Repo, workspaceId: string, conf
           request.state = 'published';
           delete request.context;
           store.save('taskRequests', request);
+        }
+        if (response && responseWorkspace) {
+          completed.released = release;
+          response.state = 'complete'; response.released = release; delete response.error;
+          store.save('agentWorkspaces', responseWorkspace);
         }
         store.save('batchOperations', completed);
       });

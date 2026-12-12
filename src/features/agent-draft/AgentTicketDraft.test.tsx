@@ -194,6 +194,30 @@ describe('ticket creation window', () => {
     expect(view.getByRole('link', { name: 'T-1 · Add checkout' }).getAttribute('href')).toBe('/projects/repo/tickets/T-1');
   });
 
+  test.each([
+    ['automatic', 'Delegate task', { delegate: true }, /Saved and released under Automatic permission/],
+    ['paused', 'Prepare task', {}, /Saved and held from execution/],
+  ] as const)('confirms a saved response action in %s mode before creating tickets', async (taskMode, action, expected, outcome) => {
+    const saved = snapshot({ messages: conversation, eligibleResponseIndices: [1] });
+    const received: unknown[] = [];
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => saved,
+      [`POST ${root}/w1/responses/1/tickets`]: init => {
+        received.push(JSON.parse(String(init?.body)));
+        return snapshot({ messages: conversation, responseOperations: [{ responseIndex: 1, state: 'complete', released: taskMode === 'automatic', tickets: [{ key: 'k', id: 'T001', title: 'Add checkout' }] }] });
+      },
+    });
+    const view = renderDraft(api, { taskMode });
+    fireEvent.click(await view.findByRole('button', { name: action }));
+    const dialog = await view.findByRole('dialog');
+    expect(received).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: action }));
+    await view.findByText(outcome);
+    expect(received).toEqual([expected]);
+    expect(view.getByRole('link', { name: 'T001 · Add checkout' }).getAttribute('href')).toBe('/agent/repo/tickets/T001');
+  });
+
   test('resumes an interrupted publication only after inspection says it is safe', async () => {
     let safe = false;
     const recovered: unknown[] = [];

@@ -18,6 +18,7 @@ export interface TaskRequest {
   tokens?: number;
   error?: string;
   needsDiscussion?: boolean;
+  chatWorkspaceId?: string;
 }
 
 export interface TaskRequestRecord extends TaskRequest {

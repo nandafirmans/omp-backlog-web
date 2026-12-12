@@ -22,7 +22,7 @@ export async function repoRoutes(ctx: RouteContext): Promise<Response | undefine
     }
     if (segments[3] === 'agent-workspaces') {
       await permittedPath(store, repo.path);
-      return await handleAgentWorkspaceRequest(store, repo, request, segments);
+      return await handleAgentWorkspaceRequest(store, repo, request, segments, runtime.wake);
     }
     if (['drafts', 'assisted-prepare', 'assisted-create'].includes(segments[3])) throw new HttpError(410, 'The legacy drafting and publication workflow was removed. Open Create with agent and use Create tickets beneath a completed response.');
     if (segments[3] === 'completions' && segments.length === 4 && request.method === 'GET') {

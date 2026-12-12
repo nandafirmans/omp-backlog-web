@@ -40,7 +40,7 @@ function record(store: Store, repo: Repo, id: string): AgentWorkspaceRecord {
 function nameConversation(value: AgentWorkspaceRecord): void {
   if (value.title !== 'New chat' || value.titleSource === 'manual') return;
   const turn = value.acceptedTurns.find(turn => turn.intent !== 'task_extraction');
-  const message = turn && value.messages[turn.userMessageIndex];
+  const message = turn ? value.messages[turn.userMessageIndex] : value.messages.find(message => message.role === 'user');
   if (message?.role !== 'user') return;
   const line = message.text.split(/\r?\n/).map(line => line.trim().replace(/^#{1,6}\s+/, '')).find(line => line && !line.startsWith('/skill:'));
   if (!line) return;
@@ -256,7 +256,7 @@ async function turnReceipt(request: Request): Promise<TurnReceipt> {
   return { request: new Request(request.url, { method: 'POST', headers: request.headers, body }), key, hash: digest(JSON.stringify(fields)) };
 }
 
-export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, request: Request, segments: string[]): Promise<Response> {
+export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, request: Request, segments: string[], wake?: () => void): Promise<Response> {
   const id = segments[4]; const action = segments[5];
   if (segments.length === 4 && request.method === 'GET') return json(store.list('agentWorkspaces').filter(value => value.repoId === repo.id && value.repoPath === repo.path).sort((a, b) => b.updatedAt - a.updatedAt).map(value => {
     const normalized = record(store, repo, value.id);
@@ -266,17 +266,35 @@ export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, requ
     return summary(normalized);
   }));
   if (segments.length === 4 && request.method === 'POST') {
-    const input = await payload(request, ['title']);
+    const input = await payload(request, ['title', 'taskRequestId']);
+    const taskRequestId = input.taskRequestId;
+    if (taskRequestId !== undefined && (typeof taskRequestId !== 'string' || !/^[a-f0-9]{64}$/.test(taskRequestId) || input.title !== undefined)) throw new HttpError(400, 'Invalid task request link');
     if (input.title !== undefined && (typeof input.title !== 'string' || !input.title.trim() || bytes(input.title) > 200)) throw new HttpError(400, 'Workspace title must be nonempty text no larger than 200 bytes');
     const workspace = store.transaction(() => {
+      const task = typeof taskRequestId === 'string' ? store.get('taskRequests', taskRequestId) : undefined;
+      if (taskRequestId !== undefined && (!task || task.repoId !== repo.id || task.repoPath !== repo.path)) throw new HttpError(404, 'Task request not found');
+      if (task?.chatWorkspaceId) {
+        if (!store.get('agentWorkspaces', task.chatWorkspaceId)) throw new HttpError(410, 'This task’s conversation was deleted. Its original request is retained.');
+        return record(store, repo, task.chatWorkspaceId);
+      }
+      if (task && task.state !== 'clarification' && !task.needsDiscussion) throw new HttpError(409, 'Only a request waiting for clarification can continue in chat');
       const all = store.list('agentWorkspaces');
       if (all.length >= WORKSPACE_LIMITS.global || all.filter(value => value.repoId === repo.id).length >= WORKSPACE_LIMITS.perRepo) throw new HttpError(429, 'Workspace count limit reached (16 per repository, 64 global, including archived); existing workspaces were retained');
       const now = Date.now();
       const value: AgentWorkspaceRecord = { id: crypto.randomUUID(), repoId: repo.id, repoPath: repo.path, title: typeof input.title === 'string' ? input.title.trim() : 'New chat', createdAt: now, updatedAt: now, archived: false, version: 1, prompt: '', ticketMarkdown: '', currentPlanRevisionId: null, planRevisions: [], messages: [], model: null, thinking: '', acceptedTurns: [], rejectedTurns: [], researchReferences: [], researchResults: [], proposalSets: [], extraction: null };
       if (typeof input.title === 'string') value.titleSource = 'manual';
+      if (task) {
+        const questions = (items: string[]) => items.map(question => `- ${question}`).join('\n');
+        value.messages.push({ role: 'user', text: task.prompt });
+        for (const reply of task.replies) value.messages.push({ role: 'assistant', text: questions(reply.questions) }, { role: 'user', text: reply.answer });
+        if (task.questions.length) value.messages.push({ role: 'assistant', text: questions(task.questions) });
+        nameConversation(value);
+        task.chatWorkspaceId = value.id;
+        store.save('taskRequests', task);
+      }
       store.save('agentWorkspaces', value); return value;
     });
-    return json({ workspace: publicWorkspace(workspace), draft: null }, 201);
+    return taskRequestId === undefined ? json({ workspace: publicWorkspace(workspace), draft: null }, 201) : json(snapshot(store, repo, workspace.id));
   }
   record(store, repo, id || '');
   if (segments.length === 8 && action === 'attachments' && request.method === 'GET') {
@@ -300,7 +318,8 @@ export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, requ
     return json({ ...discovery, saved, requiresImages: value.acceptedTurns.some(turn => turn.assistantMessageIndex <= index && !!turn.sourceContext?.preparedImages.length) });
   }
   if ((segments.length === 8 || segments.length === 9 && segments[8] === 'retry') && action === 'responses' && segments[7] === 'tickets' && request.method === 'POST') {
-    const input = await payload(request, ['model', 'thinking']);
+    const input = await payload(request, ['model', 'thinking', 'delegate']);
+    if (input.delegate !== undefined && (typeof input.delegate !== 'boolean' || segments.length === 9)) throw new HttpError(400, 'Delegate is only permitted on initial submission');
     let selection: ResponseOperation['generation'];
     if (input.model !== undefined || input.thinking !== undefined) {
       if (typeof input.model !== 'string' || !input.model.includes('/') || input.model.length > 385 || /\p{Cc}/u.test(input.model)
@@ -316,7 +335,7 @@ export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, requ
       responseOperations(store, repo, id!);
       await assertWorkspaceOwners(store);
     }
-    acceptResponseOperation(store, repo, id!, Number(segments[6]), retry, selection);
+    acceptResponseOperation(store, repo, id!, Number(segments[6]), retry, selection, input.delegate === true, wake);
     return json(snapshot(store, repo, id!), 202);
   }
   if (['batch-review', 'batch-preview', 'batch-publish'].includes(action) && request.method !== 'GET') throw new HttpError(410, 'Legacy proposal review and publication were removed. Use Create tickets beneath a completed chat response.');
@@ -325,7 +344,9 @@ export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, requ
   if (segments.length === 8 && action === 'batch-operations' && segments[7] === 'recover' && request.method === 'POST') {
     const input = await payload(request, ['confirm']);
     if (input.confirm !== true) throw new HttpError(400, 'Explicit recovery confirmation is required');
-    return json(publicOperation(await recoverBatch(store, repo, id!, segments[6]!), store));
+    const published = await recoverBatch(store, repo, id!, segments[6]!);
+    if (published.released) wake?.();
+    return json(publicOperation(published, store));
   }
   if (segments.length === 5 && request.method === 'GET') return json(snapshot(store, repo, id!));
   if (segments.length === 7 && action === 'turns' && request.method === 'GET') {

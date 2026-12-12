@@ -22,7 +22,7 @@ export function responseOperations(store: Store, repo: Repo, id: string): Respon
   let changed = false;
   for (const op of value.responseOperations!) {
     const journal = op.publicationId ? store.get('batchOperations', op.publicationId) : undefined;
-    if (journal?.state === 'complete' && op.state !== 'complete') { op.state = 'complete'; delete op.error; changed = true; }
+    if (journal?.state === 'complete' && (op.state !== 'complete' || op.released !== journal.released)) { op.state = 'complete'; op.released = journal.released; delete op.error; changed = true; }
     else if (op.state === 'publishing' && !active.has(key(store, id, op.responseIndex))) {
       if (journal?.state === 'prepared') { journal.state = 'blocked'; journal.error = 'Interrupted before publication; inspect before recovery.'; store.save('batchOperations', journal); }
       op.state = 'blocked'; op.error = journal?.error || 'Publication was interrupted; inspect the saved journal before recovery.'; changed = true;
@@ -34,7 +34,7 @@ export function responseOperations(store: Store, repo: Repo, id: string): Respon
   return structuredClone(value.responseOperations!);
 }
 
-export function acceptResponseOperation(store: Store, repo: Repo, id: string, index: number, retry = false, selection?: ResponseOperation['generation']): void {
+export function acceptResponseOperation(store: Store, repo: Repo, id: string, index: number, retry = false, selection?: ResponseOperation['generation'], delegate = false, wake?: () => void): void {
   if (!Number.isSafeInteger(index) || index < 0) throw new HttpError(400, 'Invalid response index');
   const operationKey = key(store, id, index);
   let source!: AgentWorkspaceRecord;
@@ -61,13 +61,17 @@ export function acceptResponseOperation(store: Store, repo: Repo, id: string, in
     if (retry && previous?.sourceHash !== sourceHash) throw new HttpError(409, 'The retained source evidence changed or is unavailable; generation cannot safely be retried');
     generation = selection ?? previous?.generation ?? { model: selected.model, thinking: selected.thinking };
     if (previous) { previous.state = 'generating'; previous.generation = generation; delete previous.error; }
-    else value.responseOperations!.push({ responseIndex: index, state: 'generating', tickets: [], sourceHash, generation });
+    else {
+      const current = store.get('repos', repo.id);
+      if (!current || current.path !== repo.path) throw new HttpError(409, 'Project changed');
+      value.responseOperations!.push({ responseIndex: index, state: 'generating', tickets: [], sourceHash, generation, ...(delegate && current.mode === 'automatic' ? { delegateModeVersion: current.modeVersion ?? 0 } : {}) });
+    }
     store.save('agentWorkspaces', value);
     return true;
   });
   if (!accepted) return;
   active.add(operationKey);
-  const work = generate(store, repo, id, index, source, generation).catch(error => {
+  const work = generate(store, repo, id, index, source, generation, wake).catch(error => {
     const value = workspace(store, repo, id);
     const op = value.responseOperations!.find(item => item.responseIndex === index)!;
     op.state = op.publicationId ? 'blocked' : 'interrupted';
@@ -81,7 +85,7 @@ export async function settleResponseOperations(store: Store): Promise<void> {
   await Promise.all([...workers].filter(([id]) => id.startsWith(`${store.dataDir}/`)).map(([, work]) => work));
 }
 
-async function generate(store: Store, repo: Repo, id: string, index: number, source: AgentWorkspaceRecord, generation: NonNullable<ResponseOperation['generation']>): Promise<void> {
+async function generate(store: Store, repo: Repo, id: string, index: number, source: AgentWorkspaceRecord, generation: NonNullable<ResponseOperation['generation']>, wake?: () => void): Promise<void> {
   const turn = source.acceptedTurns.find(item => item.assistantMessageIndex === index)!;
   const context = turn.sourceContext!;
   const prior = source.acceptedTurns.filter(item => item.assistantMessageIndex <= index && item.sourceContext);
@@ -110,7 +114,6 @@ async function generate(store: Store, repo: Repo, id: string, index: number, sou
     uploads.set(item.name, item.hash);
   }
   const batch = await previewBatch(store, repo, id, { version: source.version, acknowledgeStalePlan: true }, { responseIndex: index, set, uploads: [...uploads].map(([name, hash]) => ({ name, hash })) });
-  await publishBatch(store, repo, id, batch.id, undefined, true);
-  const value = workspace(store, repo, id); const op = value.responseOperations!.find(item => item.responseIndex === index)!;
-  op.state = 'complete'; store.save('agentWorkspaces', value);
+  const published = await publishBatch(store, repo, id, batch.id, undefined, true);
+  if (published.released) wake?.();
 }

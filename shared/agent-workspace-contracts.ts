@@ -43,6 +43,7 @@ export type BatchOperation = BatchOrigin & {
   id: string; repoId: string; repoPath: string; mode: Mode; expires: number;
   creationHold?: boolean;
   released?: boolean;
+  response?: { index: number; modeVersion?: number };
   state: 'prepared' | 'publishing' | 'complete' | 'blocked';
   phase?: 'staging' | 'publishing' | 'reconciling';
   error?: string;
@@ -87,6 +88,8 @@ export interface ResponseOperation {
   questions?: string[];
   publicationId?: string;
   sourceHash?: string;
+  delegateModeVersion?: number;
+  released?: boolean;
   generation?: { model: { provider: string; id: string }; thinking: string };
   tickets: { key: string; id: string; title?: string }[];
 }
@@ -119,7 +122,7 @@ export interface AgentWorkspace {
   extraction: { key: string; status: 'pending' | 'valid' | 'failed'; error?: string; proposalSetId?: string } | null;
 }
 export type AgentWorkspaceSummary = Pick<AgentWorkspace, 'id' | 'repoId' | 'title' | 'createdAt' | 'updatedAt' | 'archived' | 'version'>;
-export interface AgentWorkspaceSnapshot { workspace: AgentWorkspace; draft: DraftSnapshot | null; eligibleResponseIndices?: number[]; responseOperations?: ResponseOperation[]; batchOperations?: { confirmation: string; publicationId: string; workspaceId: string; reviewId: string; reviewVersion: number; proposalSetId: string | null; sourcePlanRevisionId: string | null; state: BatchOperation['state']; mode: Mode; expires: number; error?: string; tickets: Pick<BatchOperation['tickets'][number], 'key' | 'id' | 'markdown' | 'dependencies' | 'revision'>[] }[] }
+export interface AgentWorkspaceSnapshot { workspace: AgentWorkspace; draft: DraftSnapshot | null; eligibleResponseIndices?: number[]; responseOperations?: ResponseOperation[]; batchOperations?: { confirmation: string; publicationId: string; workspaceId: string; reviewId: string; reviewVersion: number; proposalSetId: string | null; sourcePlanRevisionId: string | null; state: BatchOperation['state']; mode: Mode; released?: boolean; expires: number; error?: string; tickets: Pick<BatchOperation['tickets'][number], 'key' | 'id' | 'markdown' | 'dependencies' | 'revision'>[] }[] }
 export interface AgentWorkspaceRecord extends AgentWorkspace {
   repoPath: string;
   acceptedTurns: WorkspaceTurnReceipt[];

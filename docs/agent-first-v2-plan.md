@@ -2,12 +2,12 @@
 
 **Implemented as an opt-in workspace.** Classic remains the default for new browsers. Protocol fixtures do not establish live-provider reliability or satisfy the real-use rollout gate.
 
-**Target journey:** Select a project → describe the work → **Delegate task** → Backlog creates tickets and the existing scheduler runs eligible work. On a project already configured for Automatic execution and Autonomous completion, a clear, verifiable request can reach Done with no further clicks. When something needs you, the task row says what and takes you to the decision.
+**Current journey:** Select a project → discuss the work in shared chat → choose **Delegate task** on a completed response under Automatic permission, or **Prepare task** to save held drafts. The existing scheduler runs eligible work. When a ticket needs you, its row says what and takes you to the decision.
 
 ## Workspace
 
 - **One task list.** Show project, ticket ID, title, exact existing status, and the next action or known reason for waiting. Put **Needs you** first: open questions, failed checks, blockers, and review. Keep Done accessible without filling the default view. “Preparing” and clarification belong to the request before tickets exist; neither is a new ticket status.
-- **One composer, submission only.** Show the destination project and its execution permission before submission. No manual ticket form and no free chat in V2: discussion and planning stay on V1's Discuss / Review ticket page, so ordinary chat cannot create tickets or grant execution permission. Default to one ticket; split only into separately implementable and verifiable outcomes, with dependencies where required. Ask essential questions inline before publishing.
+- **Shared chat.** Agent and Classic open the same persistent conversation. Ordinary messages create no tickets; a completed response offers explicit preparation or delegation. Existing request records and pending exact submissions remain recoverable.
 - **Needs you maps to existing state only.** Agent question = pending run dialog; failed check = failed/blocked run with its recorded failure; blocker = unmet dependency, project/global pause, workspace gate or creation hold; review = `needs_review`. Request-level Preparing, Clarification and Failed come from the request record below. V2 adds no ticket or run status.
 - **One task pane.** Show the next action or result first, then live activity, changes, and checks without leaving the workspace. Keep full requirements, transcript, evidence, and usage available on demand. Preserve controls for answering the agent, pausing/resuming, retrying, reviewing, and reconciling. Destructive Git actions keep their existing review and confirmation. Use the existing theme, controls, and status labels; on mobile, show the list or selected task with a clear way back.
 - **Classic / Agent switch.** Keep Classic as the default initially. Store the preferred landing view in this browser; use URLs for selected work and preserve existing deep links. Switching is navigation only: no execution changes, new ticket or run, loss of unsaved work, or restart. The same ticket and active run are visible in both views.
@@ -16,17 +16,18 @@
 
 | Project execution permission | What one V2 submission does |
 | --- | --- |
-| Automatic | An explicit **Delegate task** request generates and saves tickets. Eligible tickets can start under the existing standing permission without per-ticket approval. |
+| Automatic | **Delegate task** generates and saves tickets from the selected response. Eligible tickets can start under uninterrupted standing permission without per-ticket approval. |
 | Approved tickets only | **Prepare task** saves held Drafts. Approve the exact revision before the scheduler can start it. |
 | Paused | **Prepare task** saves held Drafts. No new runs while paused. Changing the mode alone does not release these holds. |
 
-Only a **Delegate task** publication with uninterrupted Automatic permission can release generated work. Classic's response-bound creation and Prepare requests publish held drafts.
+**Delegate task** can release work only with uninterrupted Automatic permission. **Prepare task** and Classic’s **Create tickets** save held drafts. Older accepted requests retain their original authority.
 
 The backend records the submission intent and the project mode at submission, checks both again before publication activation (reusing the existing project-mode-changed check), and **publishes held** if authority was lost or changed, rather than discarding generated tickets. Held work is released only by approving the exact revision. A reply, a model decision, a V1/V2 switch, or a later mode upgrade never grants missing permission to an earlier request. The scheduler still owns global/project pauses, dependency ordering, capacity, workspace ownership, Git handoff, and admission. Dependents still wait for Done.
 
 **Completion remains separate.** Human review stops at Needs review. Opted-in Autonomous completion requires passing host checks and an independent review on the exact candidate before guarded local publication and Done. On inconclusive or failed verification, show the decision or unblock action and retained evidence rather than marking Done. No push, deploy, or new commit authority.
 
 ## Implementation order and module seams
+The intake steps below describe the earlier implementation; new work uses the shared response-bound chat path above. Legacy requests remain recoverable.
 
 0. **Spike intake at protocol level first.** Before UI, prove step 3's request record, generalized publication operation and Delegate release against the fixture provider. Its constraints shape steps 1–2; it ships behind the V2 route only.
 1. **Add the V2 route and switch.** Add `/agent`, `/agent/:repoId` and `/agent/:repoId/tickets/:ticketId` to the route list in `src/main.tsx`; `src/app/App.tsx` (which already derives the view from the path) selects the presentation. Keep the Agent workspace in `src/features/agent-workspace/`, beside Classic, not as branches through `App.tsx` or `Workspace.tsx`. Reuse the authenticated app shell, live snapshot, and event stream. The route is the seam between the two presentations. Neither owns ticket state or starts work.

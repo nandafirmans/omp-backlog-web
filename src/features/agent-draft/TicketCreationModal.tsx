@@ -10,7 +10,8 @@ export interface PublicationInspection { confirmation: string; state: string; sa
 interface Props {
   open: boolean;
   onClose: () => void;
-  repoId: string;
+  ticketListPath: string;
+  taskAction: string;
   /** Assistant response the tickets are generated from. */
   source: string;
   result?: ResponseOperation;
@@ -35,7 +36,7 @@ interface Props {
 }
 
 /** Status and recovery for ticket generation from one response; closing never cancels generation. */
-export default function TicketCreationModal({ open, onClose, repoId, source, result, inspection, operation, error, busy, disabled, unavailable, composer, pendingSend,
+export default function TicketCreationModal({ open, onClose, ticketListPath, taskAction, source, result, inspection, operation, error, busy, disabled, unavailable, composer, pendingSend,
   generationModels, generationModel, generationThinking, onThinkingChange, onDiscoverModels, onRetry, onCheck, onInspect, onResume }: Props) {
   return <Modal className="agent-generation-modal" title="Ticket creation" destroyOnHidden open={open} onCancel={onClose} footer={<Button onClick={onClose}>Back to chat</Button>} width={1040} style={{ top: 24 }} styles={{ body: { maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto' } }}>
     <div className="agent-generation">
@@ -51,7 +52,7 @@ export default function TicketCreationModal({ open, onClose, repoId, source, res
   {result && <>
     {result.questions?.map((question, i) => <p key={i}>{question}</p>)}
     {result.state !== 'complete' && <Button disabled={disabled || !!operation} onClick={onCheck}>Check ticket creation</Button>}
-    {result.state === 'clarification' && <><p className="muted">Reply continues chat without creating tickets. Create tickets from the new completed response.</p>{composer}{pendingSend && <div className="notice"><p>A saved Send needs reconciliation before another reply.</p><Button onClick={onClose}>Review pending Send in chat</Button></div>}</>}
+    {result.state === 'clarification' && <><p className="muted">Reply continues chat without creating tickets. Choose {taskAction} on the new completed response.</p>{composer}{pendingSend && <div className="notice"><p>A saved Send needs reconciliation before another reply.</p><Button onClick={onClose}>Review pending Send in chat</Button></div>}</>}
     {result.state === 'interrupted' && !result.publicationId && !result.tickets.length && <>
       <details className="agent-generation-options" onToggle={event => { if (event.currentTarget.open && !generationModels && !busy) onDiscoverModels(); }}>
         <summary>Change generation model</summary>
@@ -77,7 +78,9 @@ export default function TicketCreationModal({ open, onClose, repoId, source, res
       </details>
       <Button disabled={unavailable} onClick={() => onRetry()}>Retry same model</Button>
     </>}
-    {result.state === 'complete' && <><p className="muted">Saved and held from execution, including Automatic mode. Approve each ticket revision to release its hold.</p><div className="agent-ticket-links">{result.tickets.map(ticket => <Link key={ticket.id} to={`/projects/${encodeURIComponent(repoId)}/tickets/${encodeURIComponent(ticket.id)}`}>{ticket.id}{ticket.title ? ` · ${ticket.title}` : ''}</Link>)}</div><Link to={`/projects/${encodeURIComponent(repoId)}`}>View tickets</Link></>}
+    {result.state === 'complete' && <><p className="muted">{result.released
+      ? 'Saved and released under Automatic permission. Scheduler, workspace and dependency checks still apply.'
+      : 'Saved and held from execution, including Automatic mode. Approve each ticket revision to release its hold.'}</p><div className="agent-ticket-links">{result.tickets.map(ticket => <Link key={ticket.id} to={`${ticketListPath}/tickets/${encodeURIComponent(ticket.id)}`}>{ticket.id}{ticket.title ? ` · ${ticket.title}` : ''}</Link>)}</div><Link to={ticketListPath}>View tickets</Link></>}
     {(result.state === 'blocked' || result.state === 'interrupted') && result.publicationId && <div className="toolbar"><Button disabled={disabled || !!operation} onClick={() => onInspect(result.publicationId!)}>Inspect recovery</Button>{inspection && <><span>{inspection.safeToResume ? 'Safe to resume' : 'Not safe to resume'} {inspection.reasons.join(' ')}</span>{inspection.safeToResume && <Button disabled={disabled || !!operation} onClick={() => onResume(result.publicationId!)}>Resume same publication</Button>}</>}</div>}
   </>}
     </div>

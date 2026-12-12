@@ -24,11 +24,11 @@ import type { Execute, RequestApi } from '../../lib/http';
 const encode = encodeURIComponent;
 const RichMarkdownEditor = lazy(() => import('../../components/RichMarkdownEditor'));
 
-interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated?: (id: string) => void; onRun: (id: string) => void; assisted?: boolean; workspaceOwned?: boolean; onRecheck?: () => void; runPanel?: ReactNode }
+interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated?: (id: string) => void; onRun: (id: string) => void; assisted?: boolean; agentChat?: boolean; workspaceOwned?: boolean; onRecheck?: () => void; runPanel?: ReactNode }
 type TicketPublication = { publicationId: string; workspaceId: string; reviewId: string; reviewVersion: number; proposalSetId: string | null; sourcePlanRevisionId: string | null; taskKey: string; dependencies: string[]; originalRevision: string | null };
 const template = '---\nid: T001\ntitle: \ndepends_on: []\n---\n\n[What to change and where.]\n\n[Constraints or reference, if needed.]\n\nDone when:\n- [Observable result.]\n- [How to verify it.]\n';
 
-export default function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy, runs, onCreated, onRun, assisted = false, workspaceOwned = false, onRecheck, runPanel }: EditorProps) {
+export default function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy, runs, onCreated, onRun, assisted = false, agentChat = false, workspaceOwned = false, onRecheck, runPanel }: EditorProps) {
   const [search, setSearch] = useSearchParams();
   const [draft, setDraft] = useState(ticket?.markdown ?? template);
   const latestDraft = useRef(draft);
@@ -263,7 +263,7 @@ export default function TicketEditor({ repo, ticket, tickets = [], settings, api
   return <div className={assisted ? 'panel editor-panel agent-creation-page' : 'panel editor-panel'}>
     {modalContext}
     <Modal title="Leave unsaved changes?" open={blocker.state === 'blocked'} okText="Leave page" cancelText="Keep editing" onOk={() => blocker.state === 'blocked' && blocker.proceed()} onCancel={() => blocker.state === 'blocked' && blocker.reset()}><p>Unsaved editor changes and unsubmitted tab-local attachments will be lost. Saved conversations and accepted ticket-creation operations remain available; leaving does not cancel accepted work.</p></Modal>
-    {assisted ? <h1 className="visually-hidden">Create with Agent</h1> : <div className="section-heading"><div>{ticket && <p className="ticket-reference">Revision {ticket.revision.slice(0, 10)}</p>}<h2>{ticket ? ticket.title : 'Describe the change'}</h2></div>{ticket && <div className="ticket-states"><Status value={ticket.status} />{blockedRun?.lifecycle?.phase === 'assistance' && <Tag className="attention">{lifecycleLabels.assistance}</Tag>}</div>}</div>}
+    {assisted ? <h1 className="visually-hidden">{agentChat ? 'Project chat' : 'Create with Agent'}</h1> : <div className="section-heading"><div>{ticket && <p className="ticket-reference">Revision {ticket.revision.slice(0, 10)}</p>}<h2>{ticket ? ticket.title : 'Describe the change'}</h2></div>{ticket && <div className="ticket-states"><Status value={ticket.status} />{blockedRun?.lifecycle?.phase === 'assistance' && <Tag className="attention">{lifecycleLabels.assistance}</Tag>}</div>}</div>}
     {ticket?.removed && <p className="error-banner" role="alert">Ticket file is missing. Restore its file in the repository before taking action.</p>}
     {ticket?.error && <p className="error-banner" role="alert">{ticket.error}</p>}
     {ticket?.creationHold && <p className="notice" role="status">Held from execution, including Automatic mode. Approve this revision to release the hold. Existing project permissions, pauses and dependency gates still apply.</p>}
@@ -306,7 +306,7 @@ export default function TicketEditor({ repo, ticket, tickets = [], settings, api
     {ticket && publications.map(source => <section className="activity-section" aria-labelledby={`publication-${source.publicationId}`} key={source.publicationId}><h3 id={`publication-${source.publicationId}`}><GitBranchIcon size={16} aria-hidden="true" />Published from workspace</h3><p><Link to={`/projects/${encode(repo.id)}/tickets/new/agent?workspace=${encode(source.workspaceId)}${source.sourcePlanRevisionId ? `&plan=${encode(source.sourcePlanRevisionId)}` : ''}`}><ArrowSquareOutIcon size={16} aria-hidden="true" /> Open source workspace</Link>{source.originalRevision && source.originalRevision !== ticket.revision && <span className="warning-text"> · Modified since publication</span>}</p><details className="run-technical-details"><summary>Identifiers</summary><dl className="publication-identifiers"><dt>Workspace</dt><dd>{source.workspaceId}</dd><dt>Plan revision</dt><dd>{source.sourcePlanRevisionId ?? 'No plan'}</dd><dt>Proposal set</dt><dd>{source.proposalSetId ?? 'Unavailable'}</dd><dt>Review</dt><dd>{source.reviewId} (version {source.reviewVersion})</dd><dt>Publication</dt><dd>{source.publicationId}</dd><dt>Task</dt><dd>{source.taskKey}</dd><dt>Published dependencies</dt><dd>{source.dependencies.join(', ') || 'None'}</dd><dt>Original revision</dt><dd>{source.originalRevision ?? 'Unavailable'}</dd><dt>Current revision</dt><dd>{ticket.revision}</dd></dl></details></section>)}
       </> },
     ]} />}
-    {assisted && <AgentTicketDraft repoId={repo.id} api={api} files={draftFiles} onUpload={uploadFiles} onDirtyChange={setAgentDirty} onBusyChange={setAgentBusy} disabled={busy || uploading} onClearFiles={() => {
+    {assisted && <AgentTicketDraft repoId={repo.id} taskMode={agentChat ? repo.mode : undefined} api={api} files={draftFiles} onUpload={uploadFiles} onDirtyChange={setAgentDirty} onBusyChange={setAgentBusy} disabled={busy || uploading} onClearFiles={() => {
       for (const file of staged.current) if (file.objectUrl) URL.revokeObjectURL(file.objectUrl);
       staged.current = []; setDraftFiles([]); setStagedCount(0); setAttachmentUrls({}); setUploadError('');
     }} onBeforeWorkspaceChange={async () => {
