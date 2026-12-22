@@ -58,6 +58,7 @@ Opening a ticket keeps the board in place and shows a right-side panel with read
 - `/projects/:repoId/tickets/new`: focused new-ticket panel.
 - `/projects/:repoId/tickets/new/agent`: one project-scoped conversation and composer. Send messages, optionally plan, then click **Create tickets** beneath a completed assistant response to generate and save tickets. No plan or proposal approval is required. Created tickets remain held from execution until explicitly approved.
 - `/projects/:repoId/tickets/:ticketId`: readable ticket panel, editor, and run history.
+- `/agent/:repoId`: chat-first Agent view — saved chats, the conversation with inline **Start work** / **Create drafts** and live ticket cards, and a Work pane; `?ticket=ID` opens a ticket in that pane. `/agent` opens the last-used project.
 - `/runs/:runId`: run details.
 - `/settings`: workspace settings.
 - `/plan`: implementation plan.
