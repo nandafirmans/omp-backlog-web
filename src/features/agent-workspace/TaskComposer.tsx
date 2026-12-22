@@ -18,7 +18,7 @@ export default function TaskComposer({ repo, requests, request, api, execute, bu
   const accepted = pending && requests.find(item => item.repoId === repo.id && item.key === pending.key);
   const held = pending?.intent !== 'delegate';
   const base = `/api/repos/${encodeURIComponent(repo.id)}/task-requests`;
-  const chatPath = `${agentPath(repo.id)}/chat`;
+  const chatPath = agentPath(repo.id);
   const discuss = <Link to={chatPath}>Open chat</Link>;
 
   useEffect(() => {

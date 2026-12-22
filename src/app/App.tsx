@@ -155,13 +155,12 @@ export default function App() {
   const run = snapshot?.runs.find(item => item.id === runId);
   const project = snapshot?.repos.find(item => item.id === (repoId ?? run?.repoId));
   const projectPath = project ? agent ? agentPath(project.id) : `/projects/${encodeURIComponent(project.id)}` : undefined;
-  const trail: { title: string; to?: string }[] = [agent ? { title: 'Tasks', to: '/agent' } : { title: 'Projects', to: '/' }];
+  const trail: { title: string; to?: string }[] = [agent ? { title: 'Agent', to: '/agent' } : { title: 'Projects', to: '/' }];
   if (project) trail.push({ title: project.name, to: projectPath });
   if (pathname === '/settings') trail.push({ title: 'Settings' });
   else if (pathname === '/plan') trail.push({ title: 'Implementation plan' });
   else if (pathname === '/projects/new') trail.push({ title: 'Add project' });
   else if (pathname.endsWith('/tickets/new/agent')) trail.push({ title: 'Create with agent' });
-  else if (agentChat) trail.push({ title: 'Chat' });
   else if (repoId && pathname.endsWith('/review')) trail.push({ title: 'Review & commit' });
   else if (pathname.endsWith('/tickets/new')) trail.push({ title: 'New ticket' });
   else if (ticketId) trail.push({ title: ticketId });
@@ -222,7 +221,7 @@ export default function App() {
               {session?.authenticated && <><Tag icon={connection === 'Live' ? <BroadcastIcon size={15} aria-hidden="true" /> : <WarningCircleIcon size={15} aria-hidden="true" />} className={`connection ${connection === 'Live' ? 'connected' : 'unavailable'}`} role="status" aria-label={connection} title={connection} /><Button aria-label="Log out" title="Log out" icon={<SignOutIcon size={18} aria-hidden="true" />} onClick={() => void logout()} /></>}
             </div>
           </header>
-          <main id="content" tabIndex={-1} className={session?.authenticated ? (pathname === '/' || pathname === '/projects/new' ? 'home-main' : agentChat || pathname.endsWith('/tickets/new/agent') ? 'drafting-main' : pathname.startsWith('/projects/') ? 'workspace-main' : undefined) : undefined}>
+          <main id="content" tabIndex={-1} className={session?.authenticated ? (pathname === '/' || pathname === '/projects/new' ? 'home-main' : agent || pathname.endsWith('/tickets/new/agent') ? 'drafting-main' : pathname.startsWith('/projects/') ? 'workspace-main' : undefined) : undefined}>
             {error && <Alert type="error" title={error} closable={{ onClose: () => setError('') }} role="alert" />}
             {session?.authenticated && view === 'settings' && <div className="section-heading"><h1>Settings</h1></div>}
             {session?.authenticated && view === 'settings' && <section className="panel appearance-settings" aria-labelledby="appearance-heading">
