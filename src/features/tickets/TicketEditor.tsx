@@ -8,7 +8,7 @@ import { isClaimed } from '../../../shared/contracts';
 import { attachmentReference } from '../../lib/attachments';
 import type { AttachmentReference, StagedAttachment } from '../../lib/attachments';
 import MarkdownEditor from '../../components/MarkdownEditor';
-import AgentTicketDraft from '../agent-draft/AgentTicketDraft';
+import AgentTicketDraft, { type ChatSlots } from '../agent-draft/AgentTicketDraft';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { requestReviewFeedback } from '../../lib/reviewFeedback';
@@ -24,11 +24,11 @@ import type { Execute, RequestApi } from '../../lib/http';
 const encode = encodeURIComponent;
 const RichMarkdownEditor = lazy(() => import('../../components/RichMarkdownEditor'));
 
-interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated?: (id: string) => void; onRun: (id: string) => void; assisted?: boolean; agentChat?: boolean; workspaceOwned?: boolean; onRecheck?: () => void; runPanel?: ReactNode }
+interface EditorProps { repo: Repo; ticket?: Ticket; tickets?: Ticket[]; settings?: Settings; api: RequestApi; execute: Execute; busy: boolean; runs: RunSummary[]; onCreated?: (id: string) => void; onRun: (id: string) => void; assisted?: boolean; agentChat?: boolean; workspaceOwned?: boolean; onRecheck?: () => void; runPanel?: ReactNode; chatSlots?: ChatSlots; onUnsavedChange?: (unsaved: boolean) => void; alsoUnsaved?: boolean }
 type TicketPublication = { publicationId: string; workspaceId: string; reviewId: string; reviewVersion: number; proposalSetId: string | null; sourcePlanRevisionId: string | null; taskKey: string; dependencies: string[]; originalRevision: string | null };
 const template = '---\nid: T001\ntitle: \ndepends_on: []\n---\n\n[What to change and where.]\n\n[Constraints or reference, if needed.]\n\nDone when:\n- [Observable result.]\n- [How to verify it.]\n';
 
-export default function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy, runs, onCreated, onRun, assisted = false, agentChat = false, workspaceOwned = false, onRecheck, runPanel }: EditorProps) {
+export default function TicketEditor({ repo, ticket, tickets = [], settings, api, execute, busy, runs, onCreated, onRun, assisted = false, agentChat = false, workspaceOwned = false, onRecheck, runPanel, chatSlots, onUnsavedChange, alsoUnsaved = false }: EditorProps) {
   const [search, setSearch] = useSearchParams();
   const [draft, setDraft] = useState(ticket?.markdown ?? template);
   const latestDraft = useRef(draft);
@@ -63,7 +63,9 @@ export default function TicketEditor({ repo, ticket, tickets = [], settings, api
   const savedNavigation = useRef(false);
   const editorBusy = busy || agentBusy;
   const unsaved = (!assisted && dirty) || recoveryDirty || executionDirty || agentDirty || agentBusy || stagedCount > 0 || (!ticket && hasServerTicket);
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !savedNavigation.current && currentLocation.pathname !== nextLocation.pathname);
+  // React Router honours only the newest blocker, so a sibling editor's unsaved state is folded in via alsoUnsaved.
+  useEffect(() => { onUnsavedChange?.(unsaved); }, [unsaved, onUnsavedChange]);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => (unsaved || alsoUnsaved) && !savedNavigation.current && currentLocation.pathname !== nextLocation.pathname);
   const working = !!ticket && isClaimed(ticket.status);
   const path = ticket ? `/api/repos/${encode(ticket.repoId)}/tickets/${encode(ticket.id)}` : '';
   const attachmentBase = path ? `${path}/attachments/` : '';
@@ -306,7 +308,7 @@ export default function TicketEditor({ repo, ticket, tickets = [], settings, api
     {ticket && publications.map(source => <section className="activity-section" aria-labelledby={`publication-${source.publicationId}`} key={source.publicationId}><h3 id={`publication-${source.publicationId}`}><GitBranchIcon size={16} aria-hidden="true" />Published from workspace</h3><p><Link to={`/projects/${encode(repo.id)}/tickets/new/agent?workspace=${encode(source.workspaceId)}${source.sourcePlanRevisionId ? `&plan=${encode(source.sourcePlanRevisionId)}` : ''}`}><ArrowSquareOutIcon size={16} aria-hidden="true" /> Open source workspace</Link>{source.originalRevision && source.originalRevision !== ticket.revision && <span className="warning-text"> · Modified since publication</span>}</p><details className="run-technical-details"><summary>Identifiers</summary><dl className="publication-identifiers"><dt>Workspace</dt><dd>{source.workspaceId}</dd><dt>Plan revision</dt><dd>{source.sourcePlanRevisionId ?? 'No plan'}</dd><dt>Proposal set</dt><dd>{source.proposalSetId ?? 'Unavailable'}</dd><dt>Review</dt><dd>{source.reviewId} (version {source.reviewVersion})</dd><dt>Publication</dt><dd>{source.publicationId}</dd><dt>Task</dt><dd>{source.taskKey}</dd><dt>Published dependencies</dt><dd>{source.dependencies.join(', ') || 'None'}</dd><dt>Original revision</dt><dd>{source.originalRevision ?? 'Unavailable'}</dd><dt>Current revision</dt><dd>{ticket.revision}</dd></dl></details></section>)}
       </> },
     ]} />}
-    {assisted && <AgentTicketDraft repoId={repo.id} taskMode={agentChat ? repo.mode : undefined} api={api} files={draftFiles} onUpload={uploadFiles} onDirtyChange={setAgentDirty} onBusyChange={setAgentBusy} disabled={busy || uploading} onClearFiles={() => {
+    {assisted && <AgentTicketDraft repoId={repo.id} taskMode={agentChat ? repo.mode : undefined} slots={chatSlots} api={api} files={draftFiles} onUpload={uploadFiles} onDirtyChange={setAgentDirty} onBusyChange={setAgentBusy} disabled={busy || uploading} onClearFiles={() => {
       for (const file of staged.current) if (file.objectUrl) URL.revokeObjectURL(file.objectUrl);
       staged.current = []; setDraftFiles([]); setStagedCount(0); setAttachmentUrls({}); setUploadError('');
     }} onBeforeWorkspaceChange={async () => {

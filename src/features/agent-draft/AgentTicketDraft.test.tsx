@@ -279,3 +279,63 @@ describe('interrupted saved publications', () => {
     expect(calls.filter(call => call.method === 'POST').map(call => call.path)).toEqual([`${root}/w1/batch-operations/p1/recover`]);
    });
 });
+
+describe('chat-first layout', () => {
+  const slots = (extra: Partial<NonNullable<ComponentProps<typeof AgentTicketDraft>['slots']>> = {}) => ({
+    greeting: 'What should we build in repo?', suggestions: ['Give me a tour'],
+    renderTickets: (operation: ResponseOperation) => <p>Cards: {operation.tickets.map(ticket => ticket.id).join(', ')}</p>, ...extra,
+  });
+
+  test('greets an empty chat with the composer and fills a suggestion without sending', async () => {
+    const { api, calls } = fakeApi({ [`GET ${root}`]: () => [], [`POST ${root}`]: () => snapshot() });
+    const view = renderDraft(api, { taskMode: 'automatic', slots: slots() });
+    await view.findByText('What should we build in repo?');
+    expect(view.getByText(/Chatting never starts work/)).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: /Give me a tour/ }));
+    expect(calls.some(call => call.path.includes('/messages'))).toBe(false);
+  });
+
+  test.each([
+    ['automatic', 'Start work', { delegate: true }],
+    ['paused', 'Create drafts', {}],
+  ] as const)('starts %s work from the inline offer and shows the saved tickets in the thread', async (taskMode, action, expected) => {
+    const received: unknown[] = [];
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation, eligibleResponseIndices: [1] }),
+      [`POST ${root}/w1/responses/1/tickets`]: init => {
+        received.push(JSON.parse(String(init?.body)));
+        return snapshot({ messages: conversation, responseOperations: [{ responseIndex: 1, state: 'complete', released: taskMode === 'automatic', tickets: [{ key: 'k', id: 'T001', title: 'Add checkout' }] }] });
+      },
+    });
+    const view = renderDraft(api, { taskMode, slots: slots() });
+    fireEvent.click(await view.findByRole('button', { name: action }));
+    await view.findByText('Cards: T001');
+    expect(received).toEqual([expected]);
+    expect(view.queryByRole('dialog')).toBeNull();
+    expect(view.queryByRole('button', { name: action })).toBeNull();
+  });
+
+  test('asks for attention inline when ticket creation needs answers', async () => {
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation, responseOperations: [{ responseIndex: 1, state: 'clarification', questions: ['Which export format?'], tickets: [] }] }),
+    });
+    const view = renderDraft(api, { taskMode: 'automatic', slots: slots() });
+    await view.findByText('A few questions first');
+    expect(view.getByText('Which export format?')).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: 'Answer' }));
+    await view.findByRole('dialog');
+  });
+
+  test('keeps the Classic chat free of inline offers and slot content', async () => {
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: conversation, eligibleResponseIndices: [1] }),
+    });
+    const view = renderDraft(api, { taskMode: 'automatic' });
+    await view.findByText('Here is a plan.');
+    expect(view.queryByRole('group', { name: 'Turn this reply into work' })).toBeNull();
+    expect(view.getByRole('button', { name: 'Delegate task' })).toBeTruthy();
+  });
+});

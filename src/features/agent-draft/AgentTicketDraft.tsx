@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Checkbox, Drawer, Grid, Input, Modal, Popover, Tag, Tooltip } from 'antd';
-import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyIcon, GearIcon, PlusIcon, SidebarSimpleIcon, ArrowClockwiseIcon, TrashIcon, StopIcon, XIcon } from '@phosphor-icons/react';
+import { ArrowDownIcon, ArrowUpIcon, CaretDownIcon, StackIcon, TicketIcon, CopyIcon, GearIcon, PlusIcon, SidebarSimpleIcon, ArrowClockwiseIcon, TrashIcon, StopIcon, XIcon, RocketLaunchIcon, ListIcon, SparkleIcon } from '@phosphor-icons/react';
 import { useSearchParams } from 'react-router';
 import type { AgentWorkspace, AgentWorkspaceSnapshot, AgentWorkspaceSummary, ResponseGenerationModels, ResponseOperation } from '../../../shared/agent-workspace-contracts';
 import type { DraftContext, DraftPreparation, DraftSnapshot } from '../../../shared/drafting-contracts';
@@ -23,8 +23,25 @@ import ModelPicker from '../../components/ModelPicker';
 import './AgentTicketDraft.css';
 import { errorMessage } from '../../../shared/errors';
 
+/** Optional chat-first layout hooks used by the Agent workspace. Classic leaves these unset. */
+export interface ChatSlots {
+  /** Rendered above the saved chat list, e.g. a project switcher. */
+  sidebarTop?: ReactNode;
+  /** Rendered at the end of the chat header, e.g. the Work pane toggle. */
+  headerActions?: ReactNode;
+  /** Right-hand pane beside the conversation. */
+  aside?: ReactNode;
+  /** Live cards for tickets saved from a response. */
+  renderTickets?: (operation: ResponseOperation) => ReactNode;
+  /** Starter prompts shown in an empty chat. */
+  suggestions?: string[];
+  /** Empty-chat heading. */
+  greeting?: string;
+}
+
 interface Props {
   repoId: string;
+  slots?: ChatSlots;
   taskMode?: Mode;
   api: RequestApi;
   files: { name: string; file: File }[];
@@ -39,7 +56,7 @@ interface Props {
 const json = (body: unknown, method = 'POST') => jsonRequest(method, body);
 const emptyMessages: DraftSnapshot['messages'] = [];
 
-export default function AgentTicketDraft({ repoId, taskMode, api, files, onUpload, onClearFiles, onBeforeWorkspaceChange, onDirtyChange, onBusyChange, disabled = false }: Props) {
+export default function AgentTicketDraft({ repoId, taskMode, slots, api, files, onUpload, onClearFiles, onBeforeWorkspaceChange, onDirtyChange, onBusyChange, disabled = false }: Props) {
   const [search, setSearch] = useSearchParams();
   const canDelegate = taskMode === 'automatic';
   const taskAction = canDelegate ? 'Delegate task' : 'Prepare task';
@@ -103,6 +120,9 @@ export default function AgentTicketDraft({ repoId, taskMode, api, files, onUploa
     ...(prepared?.value.contexts ?? []).map(context => [context.key, context] as const),
   ]).values()).map(context => ({ ...context, status: excluded.includes(context.key) ? 'excluded' : 'pending' }));
   const messages = snapshot?.messages ?? workspace?.messages ?? emptyMessages;
+  const chatFirst = !!slots;
+  // Chat-first offers one inline action under the newest eligible reply; older replies keep the compact icon.
+  const offerIndex = chatFirst && taskMode && eligibleResponseIndices.includes(messages.length - 1) && !responseOperations.some(item => item.responseIndex === messages.length - 1) ? messages.length - 1 : -1;
 
   useEffect(() => { onDirtyChange(dirty || replyDirty); }, [dirty, replyDirty, onDirtyChange]);
   useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
@@ -491,7 +511,8 @@ export default function AgentTicketDraft({ repoId, taskMode, api, files, onUploa
   }
 
   function createTickets(index: number, retry = false, selection?: ResponseOperation['generation'], delegate = false) {
-    openTicketResponse(index);
+    // Chat-first shows progress and saved tickets inline; the window opens only when something needs attention.
+    if (!chatFirst || retry) openTicketResponse(index);
     void run(retry ? 'Retrying ticket generation…' : 'Creating tickets…', async () => {
       try {
         const options = selection ? { model: `${selection.model.provider}/${selection.model.id}`, thinking: selection.thinking } : {};
@@ -577,10 +598,10 @@ export default function AgentTicketDraft({ repoId, taskMode, api, files, onUploa
     onOpen={openWorkspace} onRename={setRenaming} onArchive={archive} onRemove={remove}
     onSettings={() => { setHistoryOpen(false); setSettingsOpen(true); }} />;
 
-  return <section className={`agent-workspace${sidebarCollapsed && screens.md !== false ? ' agent-workspace-collapsed' : ''}`} aria-label="Persistent agent workspace">
+  return <section className={`agent-workspace${sidebarCollapsed && screens.md !== false ? ' agent-workspace-collapsed' : ''}${chatFirst ? ' agent-chat-first' : ''}${slots?.aside ? ' agent-with-aside' : ''}`} aria-label="Persistent agent workspace">
     {modalContext}
     {screens.md === false
-      ? <Drawer title="Conversations" placement="left" open={historyOpen} onClose={() => setHistoryOpen(false)} size={280}>{history}</Drawer>
+      ? <Drawer title="Conversations" placement="left" open={historyOpen} onClose={() => setHistoryOpen(false)} size={280}>{slots?.sidebarTop}{history}</Drawer>
       : sidebarCollapsed
         ? <aside className="agent-history-sidebar agent-history-collapsed" aria-label="Conversations">
             <Tooltip title="Show conversations" placement="right"><Button type="text" aria-label="Show conversations" aria-expanded={false} icon={<SidebarSimpleIcon size={18} aria-hidden="true" />} onClick={toggleSidebar} /></Tooltip>
@@ -589,10 +610,17 @@ export default function AgentTicketDraft({ repoId, taskMode, api, files, onUploa
           </aside>
         : <aside className="agent-history-sidebar" aria-label="Conversations">
             <div className="agent-history-header"><h2>Conversations</h2><Tooltip title="Hide conversations"><Button type="text" aria-label="Hide conversations" aria-expanded icon={<SidebarSimpleIcon size={18} aria-hidden="true" />} onClick={toggleSidebar} /></Tooltip></div>
+            {slots?.sidebarTop}
             {history}
           </aside>}
     <div className="agent-chat-main">
-    {screens.md === false && <div className="agent-workspace-toolbar"><Button onClick={() => setHistoryOpen(true)} aria-expanded={historyOpen}>Conversations</Button></div>}
+    {chatFirst ? <header className="agent-chat-header">
+        {screens.md === false && <Tooltip title="Conversations"><Button type="text" aria-label="Conversations" aria-expanded={historyOpen} icon={<ListIcon size={18} aria-hidden="true" />} onClick={() => setHistoryOpen(true)} /></Tooltip>}
+        <h2 title={workspace?.title}>{workspace?.title || 'New chat'}</h2>
+        {screens.md === false && <Tooltip title="New chat"><Button type="text" aria-label="New chat" icon={<PlusIcon size={18} aria-hidden="true" />} disabled={busy || disabled} onClick={() => openWorkspace()} /></Tooltip>}
+        {slots.headerActions}
+      </header>
+      : screens.md === false && <div className="agent-workspace-toolbar"><Button onClick={() => setHistoryOpen(true)} aria-expanded={historyOpen}>Conversations</Button></div>}
       <RenameChatModal target={renaming} onCancel={() => setRenaming(null)} onRename={rename} />
       <ChatSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} workspace={workspace} showArchived={showArchived} onShowArchivedChange={setShowArchived}
         refreshDisabled={busy || disabled} onRefresh={() => void run("Refreshing chat list…", async () => { setWorkspaces(await api<AgentWorkspaceSummary[]>(root)); })} />
@@ -619,9 +647,21 @@ export default function AgentTicketDraft({ repoId, taskMode, api, files, onUploa
             const inspection = result?.publicationId ? inspections[result.publicationId] : undefined;
             const eligible = eligibleResponseIndices.includes(index);
             const retryText = item.status && index === messages.length - 1 && messages[index - 1]?.role === 'user' && !messages[index - 1].text.startsWith(legacyExtractionPrefix) ? messages[index - 1].text : undefined;
-            return <article key={index} className={`agent-message agent-message-${item.role}`}>{item.role !== 'user' && item.model && <header><small>{item.model}{item.thinking ? ` · ${item.thinking}` : ''}</small></header>}<div className="agent-message-content" tabIndex={0}><MessageMarkdown text={asReadable(item.role, displayText(item.role, item.text)) || (snapshot?.status === 'busy' ? 'Waiting for agent output…' : '(No text returned)')} attachmentBase={`${path}/attachments/${index}`} /></div>
+            return <article key={index} className={`agent-message agent-message-${item.role}`}>{item.role !== 'user' && item.model && <header><small>{item.model}{item.thinking ? ` · ${item.thinking}` : ''}</small></header>}<div className="agent-message-content" tabIndex={0}>{chatFirst && !item.text.trim() && item.role !== 'user' && snapshot?.status === 'busy'
+                ? <p className="agent-thinking" role="status"><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />Thinking</p>
+                : <MessageMarkdown text={asReadable(item.role, displayText(item.role, item.text)) || (snapshot?.status === 'busy' ? 'Waiting for agent output…' : '(No text returned)')} attachmentBase={`${path}/attachments/${index}`} />}</div>
+              {offerIndex === index && snapshot?.status !== 'busy' && <div className="agent-work-offer" role="group" aria-label="Turn this reply into work">
+                <div><strong>{canDelegate ? 'Ready to build this?' : 'Save this as tickets?'}</strong><small>{canDelegate ? 'Tickets start automatically. Agents run with your permissions, outside a sandbox.' : 'Saved as held drafts. Each needs approval before it runs.'}</small></div>
+                <Button type="primary" icon={canDelegate ? <RocketLaunchIcon size={16} aria-hidden="true" /> : <TicketIcon size={16} aria-hidden="true" />} disabled={unavailable} onClick={() => createTickets(index, false, undefined, canDelegate)}>{canDelegate ? 'Start work' : 'Create drafts'}</Button>
+              </div>}
+              {chatFirst && result && (result.state === 'generating' || result.state === 'publishing') && <p className="agent-thinking" role="status"><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" />{result.state === 'generating' ? 'Writing tickets' : 'Saving tickets'}</p>}
+              {chatFirst && result && (result.state === 'clarification' || result.state === 'interrupted' || result.state === 'blocked') && <div className="agent-work-offer agent-work-attention" role="group" aria-label="Ticket creation needs you">
+                <div><strong>{result.state === 'clarification' ? 'A few questions first' : 'Ticket creation stopped'}</strong><small>{result.state === 'clarification' ? result.questions?.[0] : result.error || 'Inspect what was saved before retrying.'}</small></div>
+                <Button icon={<TicketIcon size={16} aria-hidden="true" />} disabled={disabled || !!operation} onClick={() => openTicketResponse(index)}>{result.state === 'clarification' ? 'Answer' : 'Review'}</Button>
+              </div>}
+              {chatFirst && result && !!result.tickets.length && slots.renderTickets?.(result)}
               {item.role === 'assistant' && !!item.text.trim() && <div className="agent-response-actions">
-                {!result && eligible && (taskMode
+                {!result && eligible && offerIndex !== index && (taskMode
                   ? <Button size="small" icon={<TicketIcon size={16} aria-hidden="true" />} disabled={unavailable} onClick={() => void confirmCreateTickets(index)}>{taskAction}</Button>
                   : <Tooltip title="Create tickets"><Button type="text" aria-label="Create tickets" icon={<TicketIcon size={18} aria-hidden="true" />} disabled={unavailable} onClick={() => void confirmCreateTickets(index)} /></Tooltip>)}
                 {result && (() => {
@@ -638,19 +678,26 @@ export default function AgentTicketDraft({ repoId, taskMode, api, files, onUploa
                   onResume={id => void run('Resuming publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(id)}/recover`, json({ confirm: true })); await checkTicketStatus(); })} />
               </div>}
             </article>;
-          }) : <div className="agent-conversation-empty"><h2>What would you like to change?</h2><p>Discuss an idea, explore the repository or work through a plan.</p><p>{taskMode ? `Sending a message never creates tickets. Choose ${taskAction} on a saved reply when you’re ready.` : 'Create tickets from a completed response when you are ready. Saved tickets stay held until you approve each revision.'}</p></div>}
+          }) : chatFirst ? <div className="agent-conversation-empty agent-chat-welcome">
+            <SparkleIcon size={28} aria-hidden="true" />
+            <h2>{slots.greeting ?? 'What should we work on?'}</h2>
+            {composer}
+            {!!slots.suggestions?.length && <div className="agent-suggestions" role="group" aria-label="Suggestions">{slots.suggestions.map(text => <Button key={text} icon={<SparkleIcon size={16} aria-hidden="true" />} disabled={unavailable} onClick={() => setPrompt(text)}>{text}</Button>)}</div>}
+            <p>{canDelegate ? 'Chatting never starts work. Choose Start work on a reply when you\'re ready.' : 'Chatting never creates tickets. Save a reply as drafts when you\'re ready.'}</p>
+          </div> : <div className="agent-conversation-empty"><h2>What would you like to change?</h2><p>Discuss an idea, explore the repository or work through a plan.</p><p>{taskMode ? `Sending a message never creates tickets. Choose ${taskAction} on a saved reply when you’re ready.` : 'Create tickets from a completed response when you are ready. Saved tickets stay held until you approve each revision.'}</p></div>}
         </div>
         {!operation && (snapshot?.status === 'failed' || snapshot?.status === 'stopped') && <div className="agent-floating-status">
           <Tag role="status" aria-live="polite">{snapshot.status === 'failed' ? 'Failed' : 'Disconnected'}</Tag>
         </div>}
         {!following && <div className="agent-floating-controls"><Button aria-label="Jump to latest" title="Jump to latest" icon={<ArrowDownIcon size={16} aria-hidden="true" />} onClick={() => { setFollowing(true); if (conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight; }}>Latest</Button></div>}
         </div>
-        {!clarifying && composer}
+        {!clarifying && (!chatFirst || messages.length > 0) && composer}
       </section>
       <InterruptedPublications batchOperations={batchOperations} responseOperations={responseOperations} inspections={inspections} disabled={busy || disabled}
         onInspect={id => inspectPublication(id, 'Inspecting saved publication…')}
         onResume={id => void run('Resuming saved publication…', async () => { await api(`${path}/batch-operations/${encodeURIComponent(id)}/recover`, json({ confirm: true })); const value = await api<AgentWorkspaceSnapshot>(path); setBatchOperations(value.batchOperations ?? []); })} />
     </div>}
     </div>
+    {slots?.aside}
   </section>;
 }
