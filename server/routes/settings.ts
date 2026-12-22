@@ -7,8 +7,15 @@ import { within } from '../store';
 import { reconcileTickets } from '../tickets/tickets';
 import { HttpError, json, string } from '../http/http';
 import { discoverExecutionModels } from '../runtime/omp-profile';
+import { checkClaude } from '../claude/engine';
 import type { RouteContext } from './context';
 import { body, permittedPath } from './context';
+
+function claudePath(value: unknown): string {
+  const path = string(value, 'claudeExecutable', 4096).trim();
+  if (!path || path.includes('\0')) throw new HttpError(400, 'Set a Claude Code path or command');
+  return path;
+}
 
 /** Folder browsing, repository registration and global settings. Resolves undefined when no route here matches. */
 export async function settingsRoutes(ctx: RouteContext): Promise<Response | undefined> {
@@ -46,14 +53,24 @@ export async function settingsRoutes(ctx: RouteContext): Promise<Response | unde
     if (model && (!/^[^/]+\/.+$/u.test(model) || /\p{Cc}/u.test(model))) throw new HttpError(400, 'Choose an exact provider/model');
     return json(await discoverExecutionModels(executable, model, { allowMissing: true }));
   }
+  if (url.pathname === '/api/settings/claude' && request.method === 'POST') {
+    const input = await body(request);
+    if (Object.keys(input).some(key => key !== 'executable')) throw new HttpError(400, 'Unknown Claude Code field');
+    return json({ version: await checkClaude(claudePath(input.executable)) });
+  }
   if (url.pathname === '/api/settings' && request.method === 'PATCH') {
     const input = await body(request); const settings = store.settings();
-    if (Object.keys(input).some(key => !['executable', 'engineeringMode', 'model', 'thinking', 'roots', 'timeLimitMinutes', 'tokenBudget', 'maxConcurrentTickets', 'paused'].includes(key))) throw new HttpError(400, 'Unknown setting');
+    if (Object.keys(input).some(key => !['executable', 'chatEngine', 'claudeExecutable', 'engineeringMode', 'model', 'thinking', 'roots', 'timeLimitMinutes', 'tokenBudget', 'maxConcurrentTickets', 'paused'].includes(key))) throw new HttpError(400, 'Unknown setting');
     if (input.engineeringMode !== undefined) {
       if (input.engineeringMode !== 'standard' && input.engineeringMode !== 'pstack') throw new HttpError(400, 'Invalid engineering mode');
       settings.engineeringMode = input.engineeringMode;
     }
     if (input.executable !== undefined) { settings.executable = string(input.executable, 'executable', 4096).trim(); if (!settings.executable || settings.executable.includes('\0')) throw new HttpError(400, 'Set an OMP executable path or command'); }
+    if (input.chatEngine !== undefined) {
+      if (input.chatEngine !== 'omp' && input.chatEngine !== 'claude') throw new HttpError(400, 'Invalid chat engine');
+      settings.chatEngine = input.chatEngine;
+    }
+    if (input.claudeExecutable !== undefined) settings.claudeExecutable = claudePath(input.claudeExecutable);
     if (input.model !== undefined) {
       settings.model = string(input.model, 'model', 512);
       if (settings.model && (!/^[^/]+\/.+$/u.test(settings.model) || /\p{Cc}/u.test(settings.model))) throw new HttpError(400, 'Choose an exact provider/model');

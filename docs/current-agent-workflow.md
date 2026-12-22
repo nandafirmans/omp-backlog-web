@@ -12,6 +12,18 @@ Agent opens straight into the chat for the last-used project (`/agent/:repoId`);
 
 An older **Needs you** clarification opens the same chat with the original request, prior replies and remaining questions. Sending a reply continues the conversation; it does not resume ticket generation. Use the separate response action when ready. Failed publications, pending submissions and execution review still have their own task details. In a ticket, **Run → Usage** shows preparation tokens for the whole request when reported, separate from execution.
 
+## Chat engine
+
+`Settings.chatEngine` selects OMP (default) or Claude Code for chat and response-to-ticket generation. Execution, review and autonomy never use it. `server/claude/claude-rpc.ts` speaks the same RPC subset as OMP and runs one `claude -p` per turn, resuming one session per connected chat, so existing limits, receipts, ownership and publication gates are unchanged.
+
+- Launch: `--restricted --tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --permission-mode dontAsk`. The reported tool list must match the allowed read-only tools exactly or the turn is refused.
+- `project_files` and `project_read` reach the host through a private socket in the chat's temporary directory; the host authorizes every call.
+- A saved response generates tickets with the engine that owns its model, even if the setting changes later. There is no fallback between engines.
+- Models are the CLI's `sonnet`, `opus` and `haiku` aliases because it has no model listing command. The existing 32,000 accounted-token session limit applies.
+- Failure reasons, such as a usage limit and its reset time, are saved on the failed reply and stay visible after the process exits. This applies to OMP chat too.
+
+Verified with a protocol fixture and with installed Claude Code 2.1.355 against a loopback stand-in API. **Not verified:** a real Claude account, live model replies, real usage-limit messages, or macOS.
+
 ## Current CLI compatibility
 
 OMP admission does not gate on a major version or an exact release allowlist. Unreadable version output fails before author, drafting, model-discovery or reviewer RPC startup; a new major requires compatibility review. RPC v2 negotiation, required command responses and restricted tool/goal state must also pass before inference. The reviewer starts without tools or a goal and must expose exactly the three host acceptance tools after registration. Private startup namespaces, disabled executable discovery and existing ownership, accounting, recovery and publication gates remain in place.

@@ -48,6 +48,16 @@ test('settings preserve legacy defaults and other values while validating thinki
     }
     expect((await call('settings', 'PATCH', { maxConcurrentTickets: 2 }, false)).status).toBe(401);
     expect((await call('settings', 'PATCH', { maxConcurrentTickets: 2 }, true, false)).status).toBe(403);
+    for (const value of [{ chatEngine: 'other' }, { chatEngine: null }, { claudeExecutable: ' ' }, { claudeExecutable: 'a\0b' }]) {
+      expect((await call('settings', 'PATCH', { ...value, paused: true })).status).toBe(400);
+      expect(store.settings()).toEqual(before);
+    }
+    expect(await (await call('settings', 'PATCH', { chatEngine: 'claude', claudeExecutable: ' /opt/claude ' })).json()).toEqual({ ...before, chatEngine: 'claude', claudeExecutable: '/opt/claude' });
+    store.setSettings(before);
+    expect((await call('settings/claude', 'POST', { executable: 'claude' }, false)).status).toBe(401);
+    expect((await call('settings/claude', 'POST', { executable: 'claude' }, true, false)).status).toBe(403);
+    expect((await call('settings/claude', 'POST', { executable: 'claude', args: [] })).status).toBe(400);
+    expect((await call('settings/claude', 'POST', { executable: '/missing-claude' })).status).toBe(503);
     for (const maxConcurrentTickets of [0, -1, 5, 1.5, '2', null, false, NaN, Infinity]) {
       expect((await call('settings', 'PATCH', { maxConcurrentTickets, paused: true })).status).toBe(400);
       expect(store.settings()).toEqual(before);

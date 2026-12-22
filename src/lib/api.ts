@@ -32,6 +32,8 @@ export const runsApi = {
   saveRecovery: (api: RequestApi, id: string, body: { revision: string; noteId: string | null; instructions: string }) => api<Run>(`${runPath(id)}/recovery`, jsonRequest('POST', body)),
 };
 
+/** Confirms Claude Code is installed and signed in on the server; makes no model request. */
+export const checkClaudeCode = (api: RequestApi, executable: string) => api<{ version: string }>('/api/settings/claude', jsonRequest('POST', { executable }));
 export const executionModels = (api: RequestApi, executable: string, model: string) => api<ExecutionModels>('/api/settings/models', jsonRequest('POST', { executable, model }));
 
 export const reconcileWorkspace = (api: RequestApi, repoId: string, handoffId: string) => api(`/api/repos/${encode(repoId)}/reconcile-workspace`, jsonRequest('POST', { handoffId }));

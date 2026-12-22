@@ -67,7 +67,7 @@ export default function TicketCreationModal({ open, onClose, ticketListPath, tas
           thinkingOptions={generationModels.thinkingLevels.map(level => ({ value: level, label: level }))}
           thinkingDisabled={generationModels.model !== generationModel || !generationModels.thinkingLevels.length}
           onModelChange={model => onDiscoverModels(model)} onThinkingChange={onThinkingChange} />}
-        {generationModels && !generationModels.models.length && <p>No models are available. Configure provider access in local OMP, then reload models.</p>}
+        {generationModels && !generationModels.models.length && <p>No models are available. Check the chat engine and its sign-in on the computer running this app, then reload models.</p>}
         <div className="toolbar">
           <Button disabled={unavailable} onClick={() => onDiscoverModels(generationModel)}>Reload models</Button>
           <Button type="primary" disabled={unavailable || !generationModel || !generationModels || generationModels.model !== generationModel || !generationModels.thinkingLevels.includes(generationThinking) || !generationModels.models.some(model => `${model.provider}/${model.id}` === generationModel && (!generationModels.requiresImages || model.images))} onClick={() => {

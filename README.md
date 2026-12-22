@@ -154,6 +154,18 @@ The legacy plan/task selector, proposal review, single-ticket assisted editor an
 
 Runtime/session, history and context limits remain bounded. Metadata and protocol-fixture checks do not establish live-provider response quality or real-project execution. See [current behavior and verification](docs/current-agent-workflow.md#chat-first-response-ticket-creation).
 
+### Chat with Claude Code (optional)
+
+Chat and ticket drafting can use your own [Claude Code](https://code.claude.com/docs) instead of OMP. Ticket runs, reviews and autonomous completion always stay on OMP.
+
+1. Install Claude Code on the computer running this app, then run `claude auth login` as the same OS user.
+2. In **Settings → Chat engine**, choose **Claude Code**, select **Check sign-in**, and save.
+3. Open a new chat. For an existing chat, disconnect, connect again and choose a Claude model once.
+
+Each message runs the official, unmodified `claude -p`. Claude Code owns its sign-in; this app never reads or stores it. `ANTHROPIC_API_KEY`, other tokens and endpoint overrides are withheld, so chat uses your signed-in account rather than a stray key. Usage counts toward that account's limits. This is for personal use on your own machine with your own account. Read Anthropic's [credential rules](https://code.claude.com/docs/en/legal-and-compliance) before using it any other way.
+
+Claude gets no built-in tools, only the same read-only project file tools OMP chat has. Your Claude Code settings, hooks, skills, `CLAUDE.md` and MCP servers are not loaded, except policies managed by an administrator. The app removes the temporary Claude Code transcript when a chat disconnects; a crash can leave one under `~/.claude/projects`.
+
 ### Editor controls
 
 The workspace takes its terminal-inspired direction from [Nanda's portfolio](https://nandafirmans.my.id/): monospace chrome, themed surfaces, accent lighting, and subtle gradients. Rounded cards, panels, controls, editors, and dialogs share the selected palette, including Ant Design popups. Glow stays on accent controls, focused fields, and hovered cards rather than body text. Tokyo Night preserves the original slate/teal palette; the other terminal palettes change the entire interface. Light uses darker accents for contrast. Reduced-motion preferences disable decorative transitions.
@@ -283,6 +295,12 @@ Pull requests targeting `main` and pushes to `main` use [ordinary GitHub CI](doc
 bun run lint
 bun run typecheck
 bun run test
+```
+
+Installed Claude Code launch, tool, resume and cleanup checks, with a local stand-in API and a dummy key (no account, no live model):
+
+```bash
+OMP_BACKLOG_CLAUDE_TESTS=1 bun test server/claude/claude-native.test.ts
 ```
 
 Installed-OMP deterministic recovery, with no paid provider or real authentication:

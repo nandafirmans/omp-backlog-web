@@ -256,3 +256,4 @@
   .agent-chat-first .agent-composer { padding-inline: 8px; }
 }
 .agent-work-attention { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 10%, var(--surface)); }
+.agent-message-error { margin: 8px 0 0; padding: 8px 12px; border: 1px solid var(--danger); color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }

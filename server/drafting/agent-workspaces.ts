@@ -5,6 +5,7 @@ import type { Repo, Store } from '../../shared/contracts';
 import type { DraftContext, DraftSnapshot } from '../../shared/drafting-contracts';
 import { createWorkspaceDraft, handleDraftRequest, readDraftBody, workspaceDraftSnapshot } from './drafting';
 import { discoverExecutionModels } from '../runtime/omp-profile';
+import { chatEngine, claudeExecutable, discoverClaudeModels, engineForProvider } from '../claude/engine';
 import { groupMembers, identity } from '../runtime/process-identity';
 import { database, digest, getBlob, putBlob, releaseBlobs } from '../store';
 import { MAX_ATTACHMENTS_TOTAL } from '../tickets/tickets';
@@ -106,7 +107,7 @@ function editorLimit(value: AgentWorkspaceRecord): void {
 }
 function savedContext(value: AgentWorkspaceRecord, includeHistory: boolean): { message: string; context: DraftContext } {
   const plan = value.planRevisions.find(revision => revision.id === value.currentPlanRevisionId);
-  const messages = includeHistory ? value.messages.slice(-WORKSPACE_LIMITS.contextMessages).map(message => ({ ...message })) : [];
+  const messages = includeHistory ? value.messages.slice(-WORKSPACE_LIMITS.contextMessages).map(message => { const copy = { ...message }; delete copy.error; return copy; }) : [];
   const data = { plan: plan ? { id: plan.id, markdown: plan.markdown, approved: plan.approvedAt !== undefined } : null, messages, research: value.researchResults, ticketQuestions: (value.responseOperations ?? []).filter(op => op.state === 'clarification').map(({ responseIndex, questions }) => ({ responseIndex, questions })) };
   const encoded = () => JSON.stringify(data).replaceAll('@', '\\u0040').replaceAll('^', '\\u005e');
   while (bytes(encoded()) > WORKSPACE_LIMITS.contextBytes && messages.length) messages.shift();
@@ -313,7 +314,9 @@ export async function handleAgentWorkspaceRequest(store: Store, repo: Repo, requ
     const index = Number(segments[6]);
     const turn = value.acceptedTurns.find(turn => turn.assistantMessageIndex === index);
     if (!turn || turn.status !== 'complete' || value.messages[index]?.role !== 'assistant' || value.messages[index]?.status !== 'complete') throw new HttpError(409, 'Choose a completed assistant response');
-    const discovery = await discoverExecutionModels(store.settings().executable, typeof input.model === 'string' ? input.model : '');
+    const requested = typeof input.model === 'string' ? input.model : '';
+    const engine = requested ? engineForProvider(requested.split('/')[0]!) : chatEngine(store);
+    const discovery = engine === 'claude' ? await discoverClaudeModels(claudeExecutable(store), requested) : await discoverExecutionModels(store.settings().executable, requested);
     const saved = value.responseOperations?.find(op => op.responseIndex === index)?.generation ?? { model: turn.model ?? value.model, thinking: turn.thinking };
     return json({ ...discovery, saved, requiresImages: value.acceptedTurns.some(turn => turn.assistantMessageIndex <= index && !!turn.sourceContext?.preparedImages.length) });
   }

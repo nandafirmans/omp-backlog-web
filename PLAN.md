@@ -20,6 +20,8 @@ Approved defaults:
 
 One backend process and one database remain sufficient. Scheduling is a backend module, not another service. Opt-in independent reviewer sessions remain under their own ticket owner; no Redis, Docker or second scheduler is required. Phase 6A permits cross-repository concurrency only. See [architecture and Phase 6B boundary](docs/phase-6-concurrent-execution.md).
 
+Claude Code is an optional [chat engine](docs/current-agent-workflow.md#chat-engine) for chat and ticket drafting. A real-account check remains open; ticket execution on Claude Code is not planned.
+
 ### Current agent-creation journey
 
 Create with agent uses one project-scoped chat and composer with automatic initialization/connection. Normal chat and conversational planning never create tickets or start implementation. Clicking a completed assistant response's **Create tickets** authorizes backend-owned, snapshot-bound generation, validation and journaled saving without a plan, proposal review or publication confirmation. The host chooses ticket IDs and enforces duplicate protection and safe interrupted-publication recovery.

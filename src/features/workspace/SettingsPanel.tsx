@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button, Checkbox, Input, InputNumber, Modal, Select, Tooltip } from 'antd';
-import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, BrainIcon, CheckCircleIcon, CoinsIcon, CpuIcon, FloppyDiskIcon, FolderOpenIcon, GaugeIcon, GearSixIcon, InfoIcon, RobotIcon, SlidersIcon, StackIcon, TerminalWindowIcon, TimerIcon, WarningCircleIcon } from '@phosphor-icons/react';
+import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, BrainIcon, ChatCircleTextIcon, CheckCircleIcon, CoinsIcon, CpuIcon, FloppyDiskIcon, FolderOpenIcon, GaugeIcon, GearSixIcon, InfoIcon, RobotIcon, SlidersIcon, StackIcon, TerminalWindowIcon, TimerIcon, WarningCircleIcon } from '@phosphor-icons/react';
 import { useBlocker } from 'react-router';
 import type { Settings } from '../../../shared/contracts';
 import ModelPicker from '../../components/ModelPicker';
 import { errorMessage } from '../../../shared/errors';
 import { jsonRequest, type Execute, type RequestApi } from '../../lib/http';
-import { executionModels, type ExecutionModels } from '../../lib/api';
+import { checkClaudeCode, executionModels, type ExecutionModels } from '../../lib/api';
 
 export default function SettingsPanel({ settings, api, execute, busy }: { settings: Settings; api: RequestApi; execute: Execute; busy: boolean }) {
   const [draft, setDraft] = useState(settings);
@@ -18,6 +18,7 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
   const [discovery, setDiscovery] = useState<(ExecutionModels & { executable: string; requestedModel: string })>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [claude, setClaude] = useState<{ executable: string; checking?: boolean; version?: string; error?: string }>();
   const sequence = useRef(0);
   const initialSettings = useRef(settings);
   const discover = useCallback(async (executable: string, model: string, resetIncompatible = false) => {
@@ -56,9 +57,14 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
   const executionChanged = draft.executable !== settings.executable || draft.model !== settings.model;
   const modelNeedsDiscovery = !!draft.model && executionChanged && currentDiscovery?.model !== draft.model;
   const thinkingNeedsDiscovery = !!draft.thinking && !currentDiscovery?.thinkingLevels.includes(draft.thinking) && (executionChanged || draft.thinking !== (settings.thinking ?? ''));
-  const editableKeys = ['engineeringMode', 'executable', 'model', 'thinking', 'roots', 'timeLimitMinutes', 'tokenBudget', 'maxConcurrentTickets'] as const;
-  const stale = editableKeys.some(key => JSON.stringify(settings[key] ?? (key === 'engineeringMode' ? 'standard' : '')) !== JSON.stringify(base[key] ?? (key === 'engineeringMode' ? 'standard' : '')));
-  const dirty = draft.executable !== base.executable || draft.model !== base.model || (draft.thinking ?? '') !== (base.thinking ?? '') || (draft.engineeringMode ?? 'standard') !== (base.engineeringMode ?? 'standard') || draft.timeLimitMinutes !== base.timeLimitMinutes || draft.tokenBudget !== base.tokenBudget || draft.maxConcurrentTickets !== base.maxConcurrentTickets || roots !== base.roots.join('\n');
+  const defaults: Partial<Settings> = { engineeringMode: 'standard', chatEngine: 'omp', claudeExecutable: 'claude' };
+  const editableKeys = ['engineeringMode', 'chatEngine', 'claudeExecutable', 'executable', 'model', 'thinking', 'roots', 'timeLimitMinutes', 'tokenBudget', 'maxConcurrentTickets'] as const;
+  const stale = editableKeys.some(key => JSON.stringify(settings[key] ?? defaults[key] ?? '') !== JSON.stringify(base[key] ?? defaults[key] ?? ''));
+  const chatEngine = draft.chatEngine ?? 'omp';
+  const claudeExecutable = draft.claudeExecutable ?? 'claude';
+  const claudeInvalid = chatEngine === 'claude' && !claudeExecutable.trim();
+  const claudeCheck = claude?.executable === claudeExecutable ? claude : undefined;
+  const dirty = chatEngine !== (base.chatEngine ?? 'omp') || claudeExecutable !== (base.claudeExecutable ?? 'claude') || draft.executable !== base.executable || draft.model !== base.model || (draft.thinking ?? '') !== (base.thinking ?? '') || (draft.engineeringMode ?? 'standard') !== (base.engineeringMode ?? 'standard') || draft.timeLimitMinutes !== base.timeLimitMinutes || draft.tokenBudget !== base.tokenBudget || draft.maxConcurrentTickets !== base.maxConcurrentTickets || roots !== base.roots.join('\n');
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
   const timeInvalid = !Number.isInteger(draft.timeLimitMinutes) || draft.timeLimitMinutes < 1 || draft.timeLimitMinutes > 1440;
   const tokensInvalid = draft.tokenBudget !== null && (!Number.isInteger(draft.tokenBudget) || draft.tokenBudget < 1 || draft.tokenBudget > 10000000);
@@ -68,12 +74,18 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
     setDraft(current => ({ ...current, model }));
     void discover(draft.executable, model, true);
   }
+  async function checkClaude() {
+    const executable = claudeExecutable;
+    const settle = (value: { version?: string; error?: string }) => setClaude(current => current?.executable === executable ? { executable, ...value } : current);
+    setClaude({ executable, checking: true });
+    try { settle(await checkClaudeCode(api, executable)); } catch (cause) { settle({ error: errorMessage(cause) }); }
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!dirty || stale || modelNeedsDiscovery || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid) return;
+    if (!dirty || stale || claudeInvalid || modelNeedsDiscovery || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid) return;
     if (draft.tokenBudget === null && settings.tokenBudget !== null && !await modal.confirm({ title: 'Remove the workspace cumulative token limit?', autoFocusButton: 'cancel', okText: 'Save uncapped default', cancelText: 'Keep editing', content: <p>New attempts inheriting workspace settings will have no cumulative token cap. Usage and cost may keep growing until the run finishes or another stop condition applies. Ticket-specific caps still override this default. Existing runs keep their recorded limits. Native auto-compaction, the time limit, pause controls and human acceptance remain.</p> })) return;
     await execute('Settings saved. Existing runs are not restarted.', async () => {
-      const saved = await api<Settings>('/api/settings', jsonRequest('PATCH', { engineeringMode: draft.engineeringMode ?? 'standard', executable: draft.executable, model: draft.model, thinking: draft.thinking ?? '', roots: roots.split('\n').map(value => value.trim()).filter(Boolean), timeLimitMinutes: draft.timeLimitMinutes, tokenBudget: draft.tokenBudget, maxConcurrentTickets: draft.maxConcurrentTickets }));
+      const saved = await api<Settings>('/api/settings', jsonRequest('PATCH', { engineeringMode: draft.engineeringMode ?? 'standard', chatEngine, claudeExecutable: claudeExecutable.trim() || 'claude', executable: draft.executable, model: draft.model, thinking: draft.thinking ?? '', roots: roots.split('\n').map(value => value.trim()).filter(Boolean), timeLimitMinutes: draft.timeLimitMinutes, tokenBudget: draft.tokenBudget, maxConcurrentTickets: draft.maxConcurrentTickets }));
       setBase(saved); setDraft(saved); setRoots(saved.roots.join('\n'));
     });
   }
@@ -105,6 +117,21 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
           <details className="settings-details"><summary>Model discovery &amp; defaults</summary><p>The catalogue uses a restricted profile; custom models and global configuration are not inherited. Credentials stay outside this website. Discovery does not start a ticket run.</p><p>Changing models resets incompatible thinking to OMP default. Explicit thinking applies only to new sessions, not resumed work.</p>{currentDiscovery?.model && <p>Discovery model: <code>{currentDiscovery.model}</code>. The configured execution default can differ.</p>}</details>
         </div>
       </section>
+      <section className="settings-section" aria-labelledby="settings-chat-heading">
+        <div className="settings-section-intro"><h3 id="settings-chat-heading"><ChatCircleTextIcon size={16} aria-hidden="true" />Chat engine<Tooltip title="Used for chat and for turning a reply into tickets. Ticket runs and reviews always use OMP."><Button type="text" size="small" aria-label="About the chat engine" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3></div>
+        <div className="settings-fields">
+          <label htmlFor="settings-chat-engine"><span>Chat with</span><Select id="settings-chat-engine" aria-label="Chat engine" value={chatEngine} options={[{ value: 'omp', label: 'OMP' }, { value: 'claude', label: 'Claude Code' }]} disabled={busy} onChange={value => setDraft(current => ({ ...current, chatEngine: value }))} aria-describedby="settings-chat-engine-help" /><small id="settings-chat-engine-help">Applies the next time a chat connects. Ticket runs keep using OMP.</small></label>
+          {chatEngine === 'claude' && <>
+            <label htmlFor="settings-claude-executable"><span>Claude Code executable</span><Input suffix={<TerminalWindowIcon size={16} aria-hidden="true" />} id="settings-claude-executable" value={claudeExecutable} disabled={busy} status={claudeInvalid ? 'error' : undefined} aria-invalid={claudeInvalid} onChange={event => { const value = event.target.value; setDraft(current => ({ ...current, claudeExecutable: value })); }} required /><small>Command on PATH or absolute path.</small></label>
+            <div className="settings-discovery">
+              <Button icon={<ArrowClockwiseIcon size={16} aria-hidden="true" />} htmlType="button" disabled={busy || claudeInvalid || !!claudeCheck?.checking} onClick={() => void checkClaude()}>Check sign-in</Button>
+              <span role="status">{claudeCheck?.checking ? 'Checking Claude Code…' : claudeCheck?.version ? `Signed in · Claude Code ${claudeCheck.version}` : ''}</span>
+            </div>
+            {claudeCheck?.error && <p role="alert" className="error-banner">{claudeCheck.error}</p>}
+            <p className="settings-safety">Uses your own Claude Code sign-in and counts toward your plan's usage limits. Keep it to your own account. Claude can read project files here but cannot edit them or run commands.</p>
+          </>}
+        </div>
+      </section>
       <section className="settings-section" aria-labelledby="settings-limits-heading">
         <div className="settings-section-intro"><h3 id="settings-limits-heading"><GaugeIcon size={16} aria-hidden="true" />Run limits<Tooltip title="Global capacity and per-run guardrails, not spending limits. Exhaustion requires review and explicit retry. Paused and stopping runs keep their slots; lowering capacity does not stop existing runs. Pausing does not roll back changes."><Button type="text" size="small" aria-label="About run limits" icon={<InfoIcon size={16} aria-hidden="true" />} /></Tooltip></h3></div>
         <div className="settings-fields">
@@ -134,7 +161,7 @@ export default function SettingsPanel({ settings, api, execute, busy }: { settin
           setBase(settings); setDraft(settings); setRoots(settings.roots.join('\n'));
           finiteTokenBudget.current = settings.tokenBudget ?? 500000;
           if (draft.executable !== settings.executable || draft.model !== settings.model) void discover(settings.executable, settings.model);
-        }}>Load saved settings</Button><Button icon={<FloppyDiskIcon size={16} aria-hidden="true" />} type="primary" htmlType="submit" disabled={busy || !dirty || stale || modelNeedsDiscovery || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid}>Save settings</Button></div>
+        }}>Load saved settings</Button><Button icon={<FloppyDiskIcon size={16} aria-hidden="true" />} type="primary" htmlType="submit" disabled={busy || !dirty || stale || claudeInvalid || modelNeedsDiscovery || thinkingNeedsDiscovery || timeInvalid || tokensInvalid || capacityInvalid}>Save settings</Button></div>
       </div>
     </form>
   </section>;

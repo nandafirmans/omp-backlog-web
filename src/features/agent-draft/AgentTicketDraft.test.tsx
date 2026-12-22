@@ -328,6 +328,15 @@ describe('chat-first layout', () => {
     await view.findByRole('dialog');
   });
 
+  test('keeps the reason a reply failed visible after the session has stopped', async () => {
+    const { api } = fakeApi({
+      [`GET ${root}`]: () => [workspace()],
+      [`GET ${root}/w1`]: () => snapshot({ messages: [conversation[0]!, { role: 'assistant', text: '', status: 'failed', error: 'Your Claude usage limit was reached (resets 3pm).' }] }),
+    });
+    const view = renderDraft(api, { taskMode: 'automatic' });
+    expect((await view.findByText(/usage limit was reached/)).getAttribute('role')).toBe('alert');
+    expect(view.queryByText('(No text returned)')).toBeNull();
+  });
   test('keeps the Classic chat free of inline offers and slot content', async () => {
     const { api } = fakeApi({
       [`GET ${root}`]: () => [workspace()],

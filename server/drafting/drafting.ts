@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { checkOmpMajor, installProfile, privateArgs, profile } from '../runtime/omp-profile';
 import type { Repo, Store } from '../../shared/contracts';
 import type { AcceptedDraftTurn, DraftContext, DraftMessage, DraftPreparation, DraftSnapshot, DraftTurnOptions } from '../../shared/drafting-contracts';
+import { chatEngine, checkClaude, claudeExecutable, claudeFailure, claudeLaunch, engineForProvider, type ChatEngine } from '../claude/engine';
 import { completions, readDraftSkills, resolveDraftReference } from '../tickets/completions';
 import { formatResearchContext, researchRepository } from './agent-research';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -35,7 +36,7 @@ export interface WorkspaceDraftOptions {
   stopped(): Promise<void>;
 }
 interface Draft {
-  store: Store; repoId: string; repoPath: string; snapshot: DraftSnapshot; rpc: RpcProcess | null;
+  store: Store; engine: ChatEngine; repoId: string; repoPath: string; snapshot: DraftSnapshot; rpc: RpcProcess | null;
   directory: string; initialized: Promise<void>; initialize(): void; stopping: Promise<void> | null;
   locked: boolean; created: number; touched: number; inputBytes: number; turns: number;
   outputBytes: number; streamed: Set<string>; assistant: number; result: boolean; hasImages: boolean; stopped: boolean; frames: number;
@@ -85,11 +86,16 @@ async function hostCall(draft: Draft, frame: Frame): Promise<void> {
   }
 }
 
+/** Shared failure text names OMP; name the engine that actually ran. */
+const named = (draft: Draft, message: string) => draft.engine === 'claude' ? message.replace(/\bOMP\b/g, 'Claude Code') : message;
 function fail(draft: Draft, reason: string): void {
   if (draft.snapshot.status === 'stopped' || draft.stopping) return;
-  draft.snapshot.status = 'failed'; draft.snapshot.error = reason;
+  draft.snapshot.status = 'failed'; draft.snapshot.error = named(draft, reason);
+  // The process may exit before the page polls again, so the reason stays with the reply.
+  const reply = draft.workspace && draft.assistant >= 0 ? draft.snapshot.messages[draft.assistant] : undefined;
+  if (reply?.status === 'partial') reply.error = draft.snapshot.error;
   finishMessage(draft, 'failed');
-  void stop(draft).catch(() => { draft.snapshot.error = 'Owned OMP child did not stop; restart the backend before opening another draft'; });
+  void stop(draft).catch(() => { draft.snapshot.error = named(draft, 'Owned OMP child did not stop; restart the backend before opening another draft'); });
 }
 async function stop(draft: Draft): Promise<void> {
   if (draft.stopping) return draft.stopping;
@@ -145,7 +151,7 @@ function frames(draft: Draft, frame: Frame): void {
     || /toolcall/i.test(String(event.type)) && !draft.workspace) { fail(draft, 'Unexpected tool call in drafting output; the child was stopped.'); return; }
   if (frame.type === 'rpc_frame_error' || frame.type === 'notice' && frame.level === 'error') { fail(draft, 'OMP reported a transport or persistence failure; partial output is retained. Check OMP configuration outside drafting.'); return; }
   if (frame.type === 'prompt_result') {
-    if (frame.status === 'error' || frame.status === 'aborted') { fail(draft, 'OMP provider turn failed or was aborted; partial output is retained. Check provider authentication/availability in OMP, then explicitly start a new conversation. Nothing was replayed.'); return; }
+    if (frame.status === 'error' || frame.status === 'aborted') { fail(draft, draft.engine === 'claude' ? claudeFailure(frame.error) : 'OMP provider turn failed or was aborted; partial output is retained. Check provider authentication/availability in OMP, then explicitly start a new conversation. Nothing was replayed.'); return; }
     draft.result = true;
   }
   if (draft.snapshot.status !== 'busy') return;
@@ -207,7 +213,7 @@ async function poll(draft: Draft): Promise<void> {
   } catch { fail(draft, 'OMP state or resource accounting failed; owned drafting work stopped and partial output is retained.'); }
   finally { draft.polling = false; }
 }
-async function create(store: Store, repo: Repo, workspace?: WorkspaceDraftOptions, owner?: Draft['owner']): Promise<Draft> {
+async function create(store: Store, repo: Repo, workspace?: WorkspaceDraftOptions, owner?: Draft['owner'], engine: ChatEngine = chatEngine(store)): Promise<Draft> {
   if (closingStores.has(store)) { await owner?.stopped(); throw new HttpError(503, 'Drafting backend is shutting down'); }
   // Terminal snapshots are tab-local recovery, not durable history. Never release
   // a process slot unless owned child exit was observed.
@@ -216,7 +222,7 @@ async function create(store: Store, repo: Repo, workspace?: WorkspaceDraftOption
   if ([...sessions.values()].filter(draft => !draft.stopped).length >= MAX_SESSIONS) { await owner?.stopped(); throw new HttpError(429, 'At most four live draft conversations may remain open; close an existing conversation first'); }
   const initialized = Promise.withResolvers<void>();
   const id = crypto.randomUUID();
-  const draft: Draft = { store, repoId: repo.id, repoPath: repo.path, snapshot: { id, status: 'idle', models: [], model: null, thinking: '', thinkingLevels: [], messages: [], error: '' }, rpc: null, directory: '', initialized: initialized.promise, initialize: initialized.resolve, stopping: null, locked: true, created: Date.now(), touched: Date.now(), inputBytes: 0, turns: 0, outputBytes: 0, streamed: new Set(), assistant: -1, result: false, hasImages: false, stopped: false, frames: 0, polling: false };
+  const draft: Draft = { store, engine, repoId: repo.id, repoPath: repo.path, snapshot: { id, status: 'idle', models: [], model: null, thinking: '', thinkingLevels: [], messages: [], error: '' }, rpc: null, directory: '', initialized: initialized.promise, initialize: initialized.resolve, stopping: null, locked: true, created: Date.now(), touched: Date.now(), inputBytes: 0, turns: 0, outputBytes: 0, streamed: new Set(), assistant: -1, result: false, hasImages: false, stopped: false, frames: 0, polling: false };
   draft.workspace = workspace;
   draft.owner = owner;
   if (workspace) draft.snapshot.messages = structuredClone(workspace.messages);
@@ -224,9 +230,11 @@ async function create(store: Store, repo: Repo, workspace?: WorkspaceDraftOption
   let stage = 'preparing private startup directories';
   try {
     draft.directory = await mkdtemp(join(tmpdir(), 'omp-ticket-draft-'));
-    const env = await installProfile(draft.directory);
-    if (workspace) {
-      const skillsDir = join(draft.directory, 'curated-skills');
+    const skillsDir = workspace ? join(draft.directory, 'curated-skills') : null;
+    let env: NodeJS.ProcessEnv | undefined;
+    if (engine === 'claude') await mkdir(join(draft.directory, 'work'), { mode: 0o700 });
+    else env = await installProfile(draft.directory);
+    if (skillsDir) {
       await mkdir(skillsDir, { mode: 0o700 });
       const available = await readDraftSkills(repo.path, store.dataDir);
       for (const [name, body] of available) {
@@ -234,15 +242,23 @@ async function create(store: Store, repo: Repo, workspace?: WorkspaceDraftOption
         await mkdir(directory, { mode: 0o700 });
         await writeFile(join(directory, 'SKILL.md'), body, { mode: 0o600 });
       }
-      await writeFile(join(env.PI_CODING_AGENT_DIR!, 'config.yml'), JSON.stringify({ ...profile, skills: { enabled: true, enableSkillCommands: true, customDirectories: [skillsDir] } }), { mode: 0o600 });
+      if (env) await writeFile(join(env.PI_CODING_AGENT_DIR!, 'config.yml'), JSON.stringify({ ...profile, skills: { enabled: true, enableSkillCommands: true, customDirectories: [skillsDir] } }), { mode: 0o600 });
     }
     const cwd = join(draft.directory, 'work');
-    const executable = store.settings().executable;
-    stage = 'checking OMP major compatibility';
-    await checkOmpMajor(executable, cwd, env);
+    let launch: { executable: string; args: string[]; env?: NodeJS.ProcessEnv };
+    if (engine === 'claude') {
+      stage = 'checking the installed CLI and its sign-in';
+      const executable = claudeExecutable(store);
+      await checkClaude(executable, cwd);
+      launch = claudeLaunch(executable, draft.directory, skillsDir);
+    } else {
+      const executable = store.settings().executable;
+      stage = 'checking OMP major compatibility';
+      await checkOmpMajor(executable, cwd, env);
+      launch = { executable, env, args: workspace ? privateArgs(draft.directory).filter(arg => arg !== '--no-skills') : privateArgs(draft.directory) };
+    }
     stage = 'negotiating the headless RPC connection';
-    const rpc = await RpcProcess.launch({ executable, env, cwd,
-      args: workspace ? privateArgs(draft.directory).filter(arg => arg !== '--no-skills') : privateArgs(draft.directory),
+    const rpc = await RpcProcess.launch({ ...launch, cwd,
       onSpawn: async pid => { await workspace?.spawned(pid); await owner?.spawned(pid); }, onFrame: frame => frames(draft, frame), onStderr: () => {},
       onFailure: () => fail(draft, 'OMP startup, provider or transport failed. Check the installed CLI and provider authentication outside drafting; no credentials or private configuration are shown here.'),
     });
@@ -305,7 +321,7 @@ async function create(store: Store, repo: Repo, workspace?: WorkspaceDraftOption
     draft.timer = setInterval(() => { void poll(draft); }, 1000); draft.timer.unref();
   } catch (error) {
     draft.snapshot.status = 'failed';
-    draft.snapshot.error ||= error instanceof HttpError ? error.message : `OMP failed while ${stage}. Check CLI capability compatibility and provider authentication outside drafting; unrestricted fallback is prohibited.`;
+    draft.snapshot.error ||= named(draft, error instanceof HttpError ? error.message : `OMP failed while ${stage}. Check CLI capability compatibility and provider authentication outside drafting; unrestricted fallback is prohibited.`);
   } finally { draft.locked = false; draft.initialize(); }
   if (draft.snapshot.status === 'failed') await stop(draft);
   if (draft.snapshot.status !== 'failed') changed(draft);
@@ -330,10 +346,13 @@ export async function generateIsolatedDraft(store: Store, repo: Repo, options: {
   spawned(pid: number): Promise<void>;
   stopped(): Promise<void>;
 }): Promise<string> {
-  const draft = await create(store, repo, undefined, options);
+  // A saved response keeps the engine that owns its model, even if the chat setting changed since.
+  const draft = await create(store, repo, undefined, options, options.model ? engineForProvider(options.model.provider) : undefined);
   try {
     const rpc = assertLive(draft);
-    const configured = store.settings().model;
+    // Execution settings describe OMP models; Claude Code uses its own default.
+    const defaults = draft.engine === 'omp' ? store.settings() : undefined;
+    const configured = defaults?.model;
     const selected = options.model
       ? draft.snapshot.models.find(model => model.provider === options.model!.provider && model.id === options.model!.id)
       : configured ? draft.snapshot.models.find(model => `${model.provider}/${model.id}` === configured)
@@ -344,7 +363,7 @@ export async function generateIsolatedDraft(store: Store, repo: Repo, options: {
     if (options.images?.length && !selected.images) throw new HttpError(400, 'The saved conversation includes images, but the generation model does not support them. Choose an image-capable generation model; saved images were not removed.');
     await rpc.command('set_model', { provider: selected.provider, modelId: selected.id });
     await effective(draft);
-    const thinking = options.thinking ?? store.settings().thinking ?? draft.snapshot.thinking;
+    const thinking = options.thinking ?? defaults?.thinking ?? draft.snapshot.thinking;
     if (!draft.snapshot.thinkingLevels.includes(thinking)) throw new HttpError(400, 'The saved thinking level is unavailable');
     await rpc.command('set_thinking_level', { level: thinking });
     await effective(draft);
